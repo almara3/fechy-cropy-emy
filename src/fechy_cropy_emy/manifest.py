@@ -20,33 +20,37 @@ STATUSES = (DONE, FAILED, SKIPPED)
 
 
 @dataclass
-class EntityInfo:
-    entity_id: int
-    name: str
-    length: int
-    # label_asym_id (struct_asym_id) and auth_asym_id of every copy
-    asym_ids: list[str] = field(default_factory=list)
-    auth_chain_ids: list[str] = field(default_factory=list)
+class AntibodyInstance:
+    """One copy of an antibody in an entry, as annotated by SAbDab2."""
+
+    instance_id: str  # e.g. pdb_00001vfb-B-A
+    # identical variable regions share a SAbDab2 id (used for deduplication)
+    sabdab_id: str
+    antibody_type: str  # FAB, FV, SD-H, SD-L, VNAR, FAB+FC
+    heavy_chain: str | None
+    light_chain: str | None
+    antigen_chains: list[str] = field(default_factory=list)
+    # set of antigen types of the instance, not aligned with antigen_chains
+    antigen_types: list[str] = field(default_factory=list)
+    construct: str | None = None  # SCFV, DIABODY, ... for chain-sharing constructs
 
 
 @dataclass
 class Entry:
     pdb_id: str
-    methods: list[str]
+    method: str
     resolution: float | None
-    release_date: str | None
-    antibody_entities: list[EntityInfo] = field(default_factory=list)
-    antigen_entities: list[EntityInfo] = field(default_factory=list)
+    deposition_date: str | None
+    instances: list[AntibodyInstance] = field(default_factory=list)
 
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
     pdb_id TEXT PRIMARY KEY,
-    methods TEXT NOT NULL,
+    method TEXT NOT NULL,
     resolution REAL,
-    release_date TEXT,
-    antibody_entities TEXT NOT NULL,
-    antigen_entities TEXT NOT NULL
+    deposition_date TEXT,
+    instances TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS stages (
     pdb_id TEXT NOT NULL REFERENCES entries(pdb_id),
@@ -59,8 +63,8 @@ CREATE TABLE IF NOT EXISTS stages (
 """
 
 
-def _entities_from_json(text: str) -> list[EntityInfo]:
-    return [EntityInfo(**e) for e in json.loads(text)]
+def _instances_from_json(text: str) -> list[AntibodyInstance]:
+    return [AntibodyInstance(**i) for i in json.loads(text)]
 
 
 class Manifest:
@@ -85,21 +89,19 @@ class Manifest:
         rows = [
             (
                 e.pdb_id,
-                json.dumps(e.methods),
+                e.method,
                 e.resolution,
-                e.release_date,
-                json.dumps([asdict(x) for x in e.antibody_entities]),
-                json.dumps([asdict(x) for x in e.antigen_entities]),
+                e.deposition_date,
+                json.dumps([asdict(x) for x in e.instances]),
             )
             for e in entries
         ]
         with self._con:
             self._con.executemany(
-                "INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(pdb_id) DO UPDATE SET methods=excluded.methods, "
-                "resolution=excluded.resolution, release_date=excluded.release_date, "
-                "antibody_entities=excluded.antibody_entities, "
-                "antigen_entities=excluded.antigen_entities",
+                "INSERT INTO entries VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(pdb_id) DO UPDATE SET method=excluded.method, "
+                "resolution=excluded.resolution, deposition_date=excluded.deposition_date, "
+                "instances=excluded.instances",
                 rows,
             )
 
@@ -118,14 +120,13 @@ class Manifest:
 
     @staticmethod
     def _row_to_entry(row: tuple) -> Entry:
-        pdb_id, methods, resolution, release_date, ab, ag = row
+        pdb_id, method, resolution, deposition_date, instances = row
         return Entry(
             pdb_id=pdb_id,
-            methods=json.loads(methods),
+            method=method,
             resolution=resolution,
-            release_date=release_date,
-            antibody_entities=_entities_from_json(ab),
-            antigen_entities=_entities_from_json(ag),
+            deposition_date=deposition_date,
+            instances=_instances_from_json(instances),
         )
 
     # stage status --------------------------------------------------------

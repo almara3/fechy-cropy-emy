@@ -1,130 +1,128 @@
-"""Stage 1: find antibody-antigen complexes with the PDBe search API.
+"""Stage 1: select antibody-antigen complexes from the SAbDab2 summary.
 
-The PDBe Solr index has one document per polymer entity. Antibody entities
-carry ``antibody_flag: Y``. We
+SAbDab2 (https://sabdab.opig.stats.ox.ac.uk, CC BY 4.0) publishes a summary
+table with one row per antibody *instance* (one copy of the antibody in an
+entry) including its heavy, light and antigen chains. We filter on method,
+resolution, antibody type and antigen type and keep all instances of an entry;
+the annotate stage picks one copy per entry once the structure is available.
 
-1. collect all antibody entities from entries that pass the method and
-   resolution filters, then
-2. look up the non-antibody protein entities (>= ``min_antigen_length``) of
-   those entries; entries without one are dropped.
+Notes on the summary format:
 
-Which chain is heavy/light/VHH is decided later by sequence numbering.
+* ``antigen_chain`` is ``|``-separated; ``antigen_type`` is the *set* of types
+  of those chains (not aligned per chain), so chain-level filtering (e.g.
+  dropping a hapten next to a protein) happens later on the mmCIF.
+* chain-sharing constructs such as scFvs use segment ids like ``C1``/``A2``.
 """
 
 from __future__ import annotations
 
+import csv
 import logging
-from collections.abc import Iterator
-from typing import Any
+from collections.abc import Iterable
+from pathlib import Path
 
 import httpx
 
 from fechy_cropy_emy.config import Config, HttpConfig, QueryConfig
 from fechy_cropy_emy.http import get
-from fechy_cropy_emy.manifest import DONE, EntityInfo, Entry, Manifest
+from fechy_cropy_emy.manifest import DONE, AntibodyInstance, Entry, Manifest
 
 log = logging.getLogger(__name__)
 
 STAGE = "query"
-PDBE_SEARCH_URL = "https://www.ebi.ac.uk/pdbe/search/pdb/select"
-
-ENTITY_FIELDS = [
-    "pdb_id",
-    "entity_id",
-    "molecule_name",
-    "molecule_sequence_length",
-    "struct_asym_id",
-    "chain_id",
-    "experimental_method",
-    "resolution",
-    "release_date",
-]
 
 
-def _or_clause(field_name: str, values: list[str]) -> str:
-    quoted = " OR ".join(f'"{v}"' for v in values)
-    return f"{field_name}:({quoted})"
+def download_summary(client: httpx.Client, http_cfg: HttpConfig, url: str, path: Path) -> Path:
+    response = get(client, url, http_cfg)
+    if not response.text.startswith("INSTANCE,"):
+        raise ValueError(f"unexpected SAbDab2 summary format from {url}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    tmp.write_bytes(response.content)
+    tmp.replace(path)
+    return path
 
 
-def solr_docs(
-    client: httpx.Client,
-    http_cfg: HttpConfig,
-    q: str,
-    fq: list[str],
-    fl: list[str],
-    page_size: int,
-) -> Iterator[dict[str, Any]]:
-    """Yield all documents of a Solr query, paging with start/rows."""
-    start = 0
-    while True:
-        params = {
-            "q": q,
-            "fq": fq,
-            "fl": ",".join(fl),
-            "sort": "pdb_id asc,entity_id asc",
-            "rows": page_size,
-            "start": start,
-            "wt": "json",
-        }
-        data = get(client, PDBE_SEARCH_URL, http_cfg, params=params).json()
-        docs = data["response"]["docs"]
-        yield from docs
-        start += len(docs)
-        if not docs or start >= data["response"]["numFound"]:
-            return
+def short_pdb_id(sabdab_pdb: str) -> str:
+    """'pdb_00001vfb' -> '1vfb'; extended ids without the 0000 prefix are kept."""
+    pdb = sabdab_pdb.lower()
+    prefix = "pdb_0000"
+    return pdb[len(prefix) :] if pdb.startswith(prefix) else pdb  # noqa: E203
 
 
-def _entity(doc: dict[str, Any]) -> EntityInfo:
-    return EntityInfo(
-        entity_id=int(doc["entity_id"]),
-        name=(doc.get("molecule_name") or [""])[0],
-        length=int(doc.get("molecule_sequence_length", 0)),
-        asym_ids=list(doc.get("struct_asym_id", [])),
-        auth_chain_ids=list(doc.get("chain_id", [])),
+def _split(value: str) -> list[str]:
+    return [v for v in value.split("|") if v]
+
+
+def _float(value: str) -> float | None:
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _keep(row: dict[str, str], cfg: QueryConfig) -> bool:
+    resolution = _float(row["resolution"])
+    return (
+        row["method"] in cfg.methods
+        and resolution is not None
+        and resolution <= cfg.max_resolution
+        and row["type"] in cfg.antibody_types
+        and bool(set(_split(row["antigen_type"])) & set(cfg.antigen_types))
+        and bool(_split(row["antigen_chain"]))
     )
 
 
-def query_entries(client: httpx.Client, cfg: QueryConfig, http_cfg: HttpConfig) -> list[Entry]:
-    entry_fq = [
-        _or_clause("experimental_method", cfg.methods),
-        f"resolution:[0 TO {cfg.max_resolution}]",
-    ]
+def _instance(row: dict[str, str]) -> AntibodyInstance:
+    return AntibodyInstance(
+        instance_id=row["INSTANCE"],
+        sabdab_id=row["SABDAB_ID"],
+        antibody_type=row["type"],
+        heavy_chain=row["Hchain"] or None,
+        light_chain=row["Lchain"] or None,
+        antigen_chains=_split(row["antigen_chain"]),
+        antigen_types=_split(row["antigen_type"]),
+        construct=row["chainsharing_construct"] or None,
+    )
 
+
+def select_entries(rows: Iterable[dict[str, str]], cfg: QueryConfig) -> list[Entry]:
     entries: dict[str, Entry] = {}
-    antibody_q = "antibody_flag:Y AND molecule_type:Protein"
-    for doc in solr_docs(client, http_cfg, antibody_q, entry_fq, ENTITY_FIELDS, cfg.page_size):
-        pdb_id = doc["pdb_id"].lower()
+    for row in rows:
+        if not _keep(row, cfg):
+            continue
+        pdb_id = short_pdb_id(row["PDB"])
         entry = entries.get(pdb_id)
         if entry is None:
-            release = doc.get("release_date")
             entry = entries[pdb_id] = Entry(
                 pdb_id=pdb_id,
-                methods=list(doc.get("experimental_method", [])),
-                resolution=doc.get("resolution"),
-                release_date=release[:10] if release else None,
+                method=row["method"],
+                resolution=_float(row["resolution"]),
+                deposition_date=row["date"].replace("/", "-") or None,
             )
-        entry.antibody_entities.append(_entity(doc))
-    log.info("%d entries with antibody entities", len(entries))
+        entry.instances.append(_instance(row))
+    return sorted(entries.values(), key=lambda e: e.pdb_id)
 
-    ids = sorted(entries)
-    antigen_q = (
-        "molecule_type:Protein AND NOT antibody_flag:Y "
-        f"AND molecule_sequence_length:[{cfg.min_antigen_length} TO *]"
+
+def read_summary(path: Path) -> list[dict[str, str]]:
+    with open(path, newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def run(cfg: Config, manifest: Manifest, client: httpx.Client, refresh: bool = False) -> int:
+    """Select entries from the (cached) SAbDab2 summary and add them to the manifest."""
+    path = cfg.summary_path
+    if refresh or not path.exists():
+        log.info("downloading SAbDab2 summary to %s", path)
+        download_summary(client, cfg.http, cfg.query.summary_url, path)
+    rows = read_summary(path)
+    entries = select_entries(rows, cfg.query)
+    log.info(
+        "%d of %d instances pass the filters (%d entries)",
+        sum(len(e.instances) for e in entries),
+        len(rows),
+        len(entries),
     )
-    for i in range(0, len(ids), cfg.id_batch_size):
-        batch = ids[i : i + cfg.id_batch_size]  # noqa: E203
-        fq = [f"pdb_id:({' OR '.join(batch)})"]
-        for doc in solr_docs(client, http_cfg, antigen_q, fq, ENTITY_FIELDS, cfg.page_size):
-            entries[doc["pdb_id"].lower()].antigen_entities.append(_entity(doc))
-
-    result = [e for e in entries.values() if e.antigen_entities]
-    log.info("%d entries with a protein antigen", len(result))
-    return sorted(result, key=lambda e: e.pdb_id)
-
-
-def run(cfg: Config, manifest: Manifest, client: httpx.Client) -> int:
-    """Query PDBe and add/refresh all matching entries in the manifest."""
-    entries = query_entries(client, cfg.query, cfg.http)
     manifest.upsert_entries(entries)
     for entry in entries:
         manifest.set_status(entry.pdb_id, STAGE, DONE)

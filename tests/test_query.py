@@ -1,129 +1,106 @@
 import httpx
 import pytest
 
+from conftest import FIXTURES
 from fechy_cropy_emy import query
 from fechy_cropy_emy.http import make_client
 from fechy_cropy_emy.manifest import DONE
 
-
-def _doc(pdb_id, entity_id, name, length, chains):
-    return {
-        "pdb_id": pdb_id,
-        "entity_id": entity_id,
-        "molecule_name": [name],
-        "molecule_sequence_length": length,
-        "struct_asym_id": chains,
-        "chain_id": chains,
-        "experimental_method": ["X-ray diffraction"],
-        "resolution": 2.0,
-        "release_date": "2020-01-01T01:00:00Z",
-    }
+SAMPLE = FIXTURES / "sabdab2_summary_sample.csv"
 
 
-ANTIBODY_DOCS = [
-    _doc("1aaa", 1, "heavy", 120, ["A"]),
-    _doc("1aaa", 2, "light", 110, ["B"]),
-    _doc("2bbb", 1, "nanobody", 125, ["A", "B"]),
-    _doc("3ccc", 1, "Fab heavy", 220, ["H"]),  # no antigen -> dropped
-]
-ANTIGEN_DOCS = [
-    _doc("1aaa", 3, "lysozyme", 129, ["C"]),
-    _doc("2bbb", 2, "spike RBD", 200, ["C", "D"]),
-]
+def _select(cfg):
+    return {e.pdb_id: e for e in query.select_entries(query.read_summary(SAMPLE), cfg.query)}
 
 
-class FakeSolr:
-    """Serves ANTIBODY_DOCS / ANTIGEN_DOCS with start/rows paging."""
-
-    def __init__(self):
-        self.requests: list[httpx.Request] = []
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        params = request.url.params
-        q = params["q"]
-        if q.startswith("antibody_flag:Y"):
-            docs = ANTIBODY_DOCS
-        else:
-            fq_ids = params.get_list("fq")[0]
-            docs = [d for d in ANTIGEN_DOCS if d["pdb_id"] in fq_ids]
-        start = int(params["start"])
-        end = start + int(params["rows"])
-        return httpx.Response(
-            200, json={"response": {"numFound": len(docs), "docs": docs[start:end]}}
-        )
+def test_short_pdb_id():
+    assert query.short_pdb_id("pdb_00001vfb") == "1vfb"
+    assert query.short_pdb_id("PDB_00007KMG") == "7kmg"
+    assert query.short_pdb_id("pdb_10001abc") == "pdb_10001abc"
 
 
-@pytest.fixture
-def solr():
-    return FakeSolr()
+def test_default_filters(cfg):
+    entries = _select(cfg)
+    # dropped: 1a3l (hapten only), 11or (no antigen), 10ev (4.2 A), 2kh2 (NMR)
+    assert sorted(entries) == ["10ie", "10ja", "11ol", "12er", "1vfb", "7kmg"]
 
 
-def test_query_groups_entities_and_drops_entries_without_antigen(cfg, solr):
-    cfg.query.page_size = 2  # force paging
-    with make_client(cfg.http, transport=httpx.MockTransport(solr)) as client:
-        entries = query.query_entries(client, cfg.query, cfg.http)
-
-    assert [e.pdb_id for e in entries] == ["1aaa", "2bbb"]
-    aaa, bbb = entries
-    assert [e.name for e in aaa.antibody_entities] == ["heavy", "light"]
-    assert [e.name for e in aaa.antigen_entities] == ["lysozyme"]
-    assert bbb.antigen_entities[0].asym_ids == ["C", "D"]
-    assert aaa.release_date == "2020-01-01"
-    # 4 antibody docs at page size 2 -> 2 pages, then antigen lookup
-    assert len(solr.requests) >= 3
+def test_instances_are_grouped_per_entry(cfg):
+    kmg = _select(cfg)["7kmg"]
+    assert [i.instance_id for i in kmg.instances] == ["pdb_00007kmg-A-B", "pdb_00007kmg-D-E"]
+    assert [i.antigen_chains for i in kmg.instances] == [["C"], ["F"]]
+    assert kmg.instances[0].sabdab_id == kmg.instances[1].sabdab_id
+    assert kmg.method == "XRAY" and kmg.resolution == 2.16
 
 
-def test_query_sends_filters(cfg, solr):
-    cfg.query.max_resolution = 3.0
-    with make_client(cfg.http, transport=httpx.MockTransport(solr)) as client:
-        query.query_entries(client, cfg.query, cfg.http)
+def test_instance_fields(cfg):
+    entries = _select(cfg)
+    vfb = entries["1vfb"].instances[0]
+    assert (vfb.heavy_chain, vfb.light_chain, vfb.antibody_type) == ("B", "A", "FV")
+    assert entries["1vfb"].deposition_date == "1993-12-03"
 
-    first = solr.requests[0].url.params
-    fq = first.get_list("fq")
-    assert 'experimental_method:("X-ray diffraction" OR "Electron Microscopy")' in fq
-    assert "resolution:[0 TO 3.0]" in fq
-    antigen_q = solr.requests[-1].url.params["q"]
-    assert "NOT antibody_flag:Y" in antigen_q
-    assert f"molecule_sequence_length:[{cfg.query.min_antigen_length} TO *]" in antigen_q
+    nanobody = entries["11ol"].instances[0]
+    assert nanobody.antibody_type == "SD-H" and nanobody.light_chain is None
 
+    scfv = entries["10ja"].instances[0]
+    assert scfv.construct == "SCFV"
+    assert (scfv.heavy_chain, scfv.light_chain) == ("N1", "N2")
 
-def test_antigen_lookup_is_batched(cfg, solr):
-    cfg.query.id_batch_size = 1
-    with make_client(cfg.http, transport=httpx.MockTransport(solr)) as client:
-        query.query_entries(client, cfg.query, cfg.http)
-    antigen_requests = [r for r in solr.requests if not r.url.params["q"].startswith("antibody")]
-    assert len(antigen_requests) == 3  # one per entry with an antibody
+    mixed = entries["10ie"].instances[0]
+    assert mixed.antigen_chains == ["A", "B", "J"]
+    assert set(mixed.antigen_types) == {"PROTEIN", "SUGAR"}
 
 
-def test_run_writes_manifest(cfg, manifest, solr):
-    with make_client(cfg.http, transport=httpx.MockTransport(solr)) as client:
-        n = query.run(cfg, manifest, client)
-    assert n == 2
-    assert manifest.pdb_ids() == ["1aaa", "2bbb"]
-    assert manifest.get_status("1aaa", query.STAGE) == DONE
+def test_filters_are_configurable(cfg):
+    cfg.query.max_resolution = 2.0
+    assert sorted(_select(cfg)) == ["1vfb"]
+
+    cfg.query.max_resolution = 3.5
+    cfg.query.antigen_types = ["PROTEIN"]
+    assert "12er" not in _select(cfg)  # peptide antigen
+
+    cfg.query.antibody_types = ["SD-H"]
+    assert sorted(_select(cfg)) == ["11ol"]
 
 
-def test_retries_on_server_error(cfg, solr):
-    calls = {"n": 0}
+def _server(content: bytes):
+    calls = []
 
-    def flaky(request):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return httpx.Response(503)
-        return solr(request)
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(200, content=content)
 
-    with make_client(cfg.http, transport=httpx.MockTransport(flaky)) as client:
-        entries = query.query_entries(client, cfg.query, cfg.http)
-    assert len(entries) == 2
+    return handler, calls
+
+
+def test_run_downloads_once_and_writes_manifest(cfg, manifest):
+    handler, calls = _server(SAMPLE.read_bytes())
+    with make_client(cfg.http, transport=httpx.MockTransport(handler)) as client:
+        assert query.run(cfg, manifest, client) == 6
+        assert query.run(cfg, manifest, client) == 6  # cached summary
+        assert len(calls) == 1
+        query.run(cfg, manifest, client, refresh=True)
+        assert len(calls) == 2
+    assert calls[0] == cfg.query.summary_url
+    assert cfg.summary_path.exists()
+    assert manifest.get_status("7kmg", query.STAGE) == DONE
+    assert len(manifest.get_entry("7kmg").instances) == 2
+
+
+def test_run_rejects_unexpected_download(cfg, manifest):
+    handler, _ = _server(b"<html>maintenance</html>")
+    with make_client(cfg.http, transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ValueError):
+            query.run(cfg, manifest, client)
+    assert not cfg.summary_path.exists()
 
 
 @pytest.mark.network
-def test_live_pdbe_finds_1vfb(cfg):
+def test_live_summary_header(cfg):
     with make_client(cfg.http) as client:
-        docs = list(
-            query.solr_docs(
-                client, cfg.http, "pdb_id:1vfb AND antibody_flag:Y", [], query.ENTITY_FIELDS, 10
-            )
-        )
-    assert {d["entity_id"] for d in docs} == {1, 2}
+        path = query.download_summary(client, cfg.http, cfg.query.summary_url, cfg.summary_path)
+    rows = query.read_summary(path)
+    assert len(rows) > 20_000
+    for column in ("INSTANCE", "PDB", "SABDAB_ID", "Hchain", "Lchain", "antigen_chain",
+                   "antigen_type", "method", "resolution", "type", "chainsharing_construct"):
+        assert column in rows[0]

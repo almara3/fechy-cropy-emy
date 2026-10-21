@@ -19,7 +19,7 @@ stopped.
 
 | stage | command | output |
 |---|---|---|
-| 1 query | `fce query` | antibody–antigen entries from the PDBe search API |
+| 1 query | `fce query [--refresh]` | antibody–antigen entries from the SAbDab2 summary |
 | 2 fetch | `fce fetch [--retry-failed]` | `<work_dir>/cif/<xy>/<id>_updated.cif.gz` |
 | 3 annotate | *todo* | heavy / light / VHH / antigen chains, one complex copy per entry |
 | 4 crop | *todo* | interface crop (default 256 residues) + minimisation region |
@@ -31,9 +31,12 @@ Other commands: `fce status`, `fce show-config`.
 
 ### Selection (stage 1)
 
-Entries with at least one entity flagged as antibody in PDBe
-(`antibody_flag:Y`), solved by X-ray or cryo-EM at ≤ 3.5 Å, and with at
-least one non-antibody protein entity of ≥ 20 residues.
+Entries come from the [SAbDab2](https://sabdab.opig.stats.ox.ac.uk) summary
+table (CC BY 4.0), which lists every antibody copy with its heavy, light and
+antigen chains. Default filters: X-ray or cryo-EM, ≤ 3.5 Å, protein or peptide
+antigen, all antibody formats (Fab, Fv/scFv, VHH, VL, VNAR). Structures are
+downloaded from PDBe (stage 2) because the full deposited sequence is needed
+to handle unresolved residues.
 
 ## Configuration
 
@@ -48,5 +51,5 @@ fce query -c my.yml -w /scratch/fce
 
 ```bash
 pytest                 # offline tests
-pytest -m network      # live PDBe tests
+pytest -m network      # live SAbDab2/PDBe tests
 ```

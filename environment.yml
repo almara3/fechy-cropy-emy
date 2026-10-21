@@ -3,7 +3,7 @@ channels:
   - conda-forge
   - bioconda
 dependencies:
-  - python=3.11
+  - python>=3.11,<3.13
   - pip
   # core
   - numpy>=1.26
@@ -12,9 +12,8 @@ dependencies:
   - httpx>=0.27
   - pyyaml>=6.0
   - typer>=0.12
-  # chain annotation (antibody vs antigen)
-  - anarci
-  - hmmer
+  # chain annotation (antibody vs antigen); pulls in pytorch (CPU is enough)
+  - anarcii>=2.0.8
   # energy minimisation
   - openmm>=8.1
   - pdbfixer>=1.9

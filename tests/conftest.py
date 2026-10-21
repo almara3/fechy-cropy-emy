@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from fechy_cropy_emy.config import Config, HttpConfig, load_config
-from fechy_cropy_emy.manifest import EntityInfo, Entry, Manifest
+from fechy_cropy_emy.manifest import AntibodyInstance, Entry, Manifest
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -27,12 +27,18 @@ def manifest(cfg: Config):
 def make_entry(pdb_id: str = "1vfb") -> Entry:
     return Entry(
         pdb_id=pdb_id,
-        methods=["X-ray diffraction"],
+        method="XRAY",
         resolution=1.8,
-        release_date="1994-05-31",
-        antibody_entities=[
-            EntityInfo(1, "Ig kappa chain", 107, ["A"], ["A"]),
-            EntityInfo(2, "Ig heavy chain", 116, ["B"], ["B"]),
+        deposition_date="1993-12-03",
+        instances=[
+            AntibodyInstance(
+                instance_id=f"pdb_0000{pdb_id}-B-A",
+                sabdab_id="sabdab2_H000EL0014",
+                antibody_type="FV",
+                heavy_chain="B",
+                light_chain="A",
+                antigen_chains=["C"],
+                antigen_types=["PROTEIN"],
+            )
         ],
-        antigen_entities=[EntityInfo(3, "Lysozyme C", 129, ["C"], ["C"])],
     )

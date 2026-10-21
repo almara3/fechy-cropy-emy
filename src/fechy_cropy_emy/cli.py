@@ -29,11 +29,15 @@ def _setup(config: Optional[Path], work_dir: Optional[Path]) -> Config:
 
 
 @app.command("query")
-def query_cmd(config: Optional[Path] = ConfigOpt, work_dir: Optional[Path] = WorkDirOpt) -> None:
-    """Stage 1: find antibody-antigen entries via the PDBe search API."""
+def query_cmd(
+    config: Optional[Path] = ConfigOpt,
+    work_dir: Optional[Path] = WorkDirOpt,
+    refresh: bool = typer.Option(False, help="Re-download the SAbDab2 summary."),
+) -> None:
+    """Stage 1: select antibody-antigen entries from the SAbDab2 summary."""
     cfg = _setup(config, work_dir)
     with Manifest(cfg.manifest_path) as manifest, make_client(cfg.http) as client:
-        n = query.run(cfg, manifest, client)
+        n = query.run(cfg, manifest, client, refresh=refresh)
     typer.echo(f"{n} antibody-antigen entries in {cfg.manifest_path}")
 
 

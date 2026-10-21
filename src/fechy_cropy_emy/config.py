@@ -21,15 +21,14 @@ import yaml
 
 @dataclass
 class QueryConfig:
-    methods: list[str] = field(
-        default_factory=lambda: ["X-ray diffraction", "Electron Microscopy"]
-    )
+    summary_url: str = "https://sabdab.opig.stats.ox.ac.uk/api/download/all-summary"
+    # values of the SAbDab2 summary columns `method`, `type` and `antigen_type`
+    methods: list[str] = field(default_factory=lambda: ["XRAY", "ELECTRON_MICROSCOPY"])
     max_resolution: float = 3.5
-    # minimum SEQRES length of an entity to count as a protein antigen
-    min_antigen_length: int = 20
-    page_size: int = 1000
-    # number of PDB ids per antigen lookup request
-    id_batch_size: int = 100
+    antibody_types: list[str] = field(
+        default_factory=lambda: ["FAB", "FV", "SD-H", "SD-L", "VNAR", "FAB+FC"]
+    )
+    antigen_types: list[str] = field(default_factory=lambda: ["PROTEIN", "PEPTIDE"])
 
 
 @dataclass
@@ -55,6 +54,10 @@ class Config:
     @property
     def manifest_path(self) -> Path:
         return self.work_dir / "manifest.sqlite"
+
+    @property
+    def summary_path(self) -> Path:
+        return self.work_dir / "sabdab2_summary.csv"
 
     @property
     def cif_dir(self) -> Path:
