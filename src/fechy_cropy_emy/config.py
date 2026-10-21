@@ -1,0 +1,94 @@
+"""Pipeline configuration.
+
+Every stage has its own dataclass with defaults. A YAML file only needs to
+contain the values that differ from the defaults, e.g.::
+
+    work_dir: data
+    query:
+      max_resolution: 3.0
+    crop:
+      crop_size: 256
+"""
+
+from __future__ import annotations
+
+from dataclasses import MISSING, asdict, dataclass, field, fields, is_dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+@dataclass
+class QueryConfig:
+    methods: list[str] = field(
+        default_factory=lambda: ["X-ray diffraction", "Electron Microscopy"]
+    )
+    max_resolution: float = 3.5
+    # minimum SEQRES length of an entity to count as a protein antigen
+    min_antigen_length: int = 20
+    page_size: int = 1000
+    # number of PDB ids per antigen lookup request
+    id_batch_size: int = 100
+
+
+@dataclass
+class FetchConfig:
+    workers: int = 4
+    overwrite: bool = False
+
+
+@dataclass
+class HttpConfig:
+    timeout: float = 60.0
+    retries: int = 3
+    backoff: float = 2.0
+
+
+@dataclass
+class Config:
+    work_dir: Path = Path("data")
+    http: HttpConfig = field(default_factory=HttpConfig)
+    query: QueryConfig = field(default_factory=QueryConfig)
+    fetch: FetchConfig = field(default_factory=FetchConfig)
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.work_dir / "manifest.sqlite"
+
+    @property
+    def cif_dir(self) -> Path:
+        return self.work_dir / "cif"
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["work_dir"] = str(self.work_dir)
+        return d
+
+
+def _build(cls: type, values: dict[str, Any]) -> Any:
+    known = {f.name: f for f in fields(cls)}
+    unknown = set(values) - set(known)
+    if unknown:
+        raise ValueError(f"unknown config keys for {cls.__name__}: {sorted(unknown)}")
+    kwargs = {}
+    for name, value in values.items():
+        f = known[name]
+        default = f.default_factory() if f.default_factory is not MISSING else f.default
+        if is_dataclass(default) and isinstance(value, dict):
+            kwargs[name] = _build(type(default), value)
+        else:
+            kwargs[name] = value
+    return cls(**kwargs)
+
+
+def load_config(path: str | Path | None = None, **overrides: Any) -> Config:
+    """Load a config from YAML (optional) and apply top-level overrides."""
+    values: dict[str, Any] = {}
+    if path is not None:
+        with open(path) as fh:
+            values = yaml.safe_load(fh) or {}
+    values.update({k: v for k, v in overrides.items() if v is not None})
+    cfg = _build(Config, values)
+    cfg.work_dir = Path(cfg.work_dir)
+    return cfg

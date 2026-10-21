@@ -1,0 +1,15 @@
+# Only values that differ from the defaults are needed.
+# `fce show-config -c configs.example.yml` prints the full effective config.
+work_dir: data
+
+http:
+  timeout: 60
+  retries: 3
+
+query:
+  methods: ["X-ray diffraction", "Electron Microscopy"]
+  max_resolution: 3.5
+  min_antigen_length: 20
+
+fetch:
+  workers: 4
