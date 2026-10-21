@@ -7,9 +7,9 @@ http:
   retries: 3
 
 query:
-  methods: ["X-ray diffraction", "Electron Microscopy"]
+  methods: [XRAY, ELECTRON_MICROSCOPY]
   max_resolution: 3.5
-  min_antigen_length: 20
+  antigen_types: [PROTEIN, PEPTIDE]
 
 fetch:
   workers: 4

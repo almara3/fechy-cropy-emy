@@ -18,7 +18,7 @@ def test_yaml_overrides_only_given_keys(tmp_path):
     cfg = load_config(path)
     assert cfg.work_dir == Path("out")
     assert cfg.query.max_resolution == 3.0
-    assert cfg.query.min_antigen_length == Config().query.min_antigen_length
+    assert cfg.query.antigen_types == Config().query.antigen_types
 
 
 def test_override_beats_yaml(tmp_path):
