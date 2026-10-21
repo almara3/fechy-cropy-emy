@@ -31,5 +31,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["network: tests that hit live web services (deselect with -m 'not network')"]
-addopts = "-m 'not network'"
+markers = [
+    "network: tests that hit live web services",
+    "anarcii: tests that run the ANARCII model (slow on CPU)",
+]
+addopts = "-m 'not network and not anarcii'"

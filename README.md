@@ -21,7 +21,7 @@ stopped.
 |---|---|---|
 | 1 query | `fce query [--refresh]` | antibody–antigen entries from the SAbDab2 summary |
 | 2 fetch | `fce fetch [--retry-failed]` | `<work_dir>/cif/<xy>/<id>_updated.cif.gz` |
-| 3 annotate | *todo* | heavy / light / VHH / antigen chains, one complex copy per entry |
+| 3 annotate | `fce annotate [--retry-failed]` | resolved antibody/antigen chains, CDRs, interface, one copy per entry |
 | 4 crop | *todo* | interface crop (default 256 residues) + minimisation region |
 | 5 minimise | *todo* | restrained OpenMM minimisation |
 | 6 export | *todo* | OpenFold3 training inputs |
@@ -38,6 +38,24 @@ antigen, all antibody formats (Fab, Fv/scFv, VHH, VL, VNAR). Structures are
 downloaded from PDBe (stage 2) because the full deposited sequence is needed
 to handle unresolved residues.
 
+### Annotation (stage 3)
+
+For every antibody copy SAbDab2 lists, the heavy/light chains are located in
+the mmCIF (scFv segment ids such as `N1`/`N2` map to domains of chain `N`) and
+the variable domain and IMGT CDRs are found by matching the SAbDab2 sequences;
+ANARCII numbers the chain if they cannot be matched. Antigen chains are kept
+if they are protein, have ≥ 5 resolved residues and are bound through the
+CDRs (≥ 50 % of the contacting antibody residues lie in CDRs, contacts =
+heavy atoms within 5 Å). This keeps antibodies that are themselves antigens
+(anti-idiotypes) when the binding is CDR-mediated and drops framework binders
+such as protein A/L. Of the remaining copies the one with the largest, most
+complete interface is kept. Residues are identified by `label_seq_id`
+throughout, i.e. their position in the full deposited sequence.
+
+PDB release dates come from the PDBe search index (stage 1); they are needed
+to split the data against the OpenFold3 training cutoff (2025-06-30 for the
+default `openbind-2025-06-30-174k` parameters).
+
 ## Configuration
 
 All settings have defaults; a YAML file overrides any subset of them (see
@@ -52,4 +70,5 @@ fce query -c my.yml -w /scratch/fce
 ```bash
 pytest                 # offline tests
 pytest -m network      # live SAbDab2/PDBe tests
+pytest -m anarcii      # runs the ANARCII model (slow on CPU)
 ```

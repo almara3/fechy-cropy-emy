@@ -9,7 +9,7 @@ from typing import Optional
 import typer
 import yaml
 
-from fechy_cropy_emy import fetch, query
+from fechy_cropy_emy import annotate, fetch, query
 from fechy_cropy_emy.config import Config, load_config
 from fechy_cropy_emy.http import make_client
 from fechy_cropy_emy.manifest import Manifest
@@ -53,6 +53,20 @@ def fetch_cmd(
     with Manifest(cfg.manifest_path) as manifest, make_client(cfg.http) as client:
         counts = fetch.run(cfg, manifest, client, retry_failed=retry_failed, limit=limit)
     typer.echo(f"fetched: {counts['done']}, failed: {counts['failed']}")
+
+
+@app.command("annotate")
+def annotate_cmd(
+    config: Optional[Path] = ConfigOpt,
+    work_dir: Optional[Path] = WorkDirOpt,
+    retry_failed: bool = typer.Option(False, help="Retry entries that failed before."),
+    limit: Optional[int] = typer.Option(None, help="Annotate at most this many entries."),
+) -> None:
+    """Stage 3: resolve antibody/antigen chains and pick one copy per entry."""
+    cfg = _setup(config, work_dir)
+    with Manifest(cfg.manifest_path) as manifest:
+        counts = annotate.run(cfg, manifest, retry_failed=retry_failed, limit=limit)
+    typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()))
 
 
 @app.command("status")

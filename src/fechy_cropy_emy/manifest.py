@@ -33,6 +33,10 @@ class AntibodyInstance:
     # set of antigen types of the instance, not aligned with antigen_chains
     antigen_types: list[str] = field(default_factory=list)
     construct: str | None = None  # SCFV, DIABODY, ... for chain-sharing constructs
+    # variable domain and IMGT CDR sequences from SAbDab2 (keys H1..H3, L1..L3)
+    vh_seq: str = ""
+    vl_seq: str = ""
+    cdrs: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -42,6 +46,10 @@ class Entry:
     resolution: float | None
     deposition_date: str | None
     instances: list[AntibodyInstance] = field(default_factory=list)
+    release_date: str | None = None
+    # every heavy/light chain id SAbDab2 lists for the entry, including copies that
+    # were filtered out; used to recognise antigen chains that are antibodies
+    antibody_chains: list[str] = field(default_factory=list)
 
 
 _SCHEMA = """
@@ -50,7 +58,9 @@ CREATE TABLE IF NOT EXISTS entries (
     method TEXT NOT NULL,
     resolution REAL,
     deposition_date TEXT,
-    instances TEXT NOT NULL
+    instances TEXT NOT NULL,
+    antibody_chains TEXT NOT NULL,
+    release_date TEXT
 );
 CREATE TABLE IF NOT EXISTS stages (
     pdb_id TEXT NOT NULL REFERENCES entries(pdb_id),
@@ -58,6 +68,12 @@ CREATE TABLE IF NOT EXISTS stages (
     status TEXT NOT NULL,
     message TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
+    PRIMARY KEY (pdb_id, stage)
+);
+CREATE TABLE IF NOT EXISTS results (
+    pdb_id TEXT NOT NULL REFERENCES entries(pdb_id),
+    stage TEXT NOT NULL,
+    data TEXT NOT NULL,
     PRIMARY KEY (pdb_id, stage)
 );
 """
@@ -93,15 +109,18 @@ class Manifest:
                 e.resolution,
                 e.deposition_date,
                 json.dumps([asdict(x) for x in e.instances]),
+                json.dumps(e.antibody_chains),
+                e.release_date,
             )
             for e in entries
         ]
         with self._con:
             self._con.executemany(
-                "INSERT INTO entries VALUES (?, ?, ?, ?, ?) "
+                "INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(pdb_id) DO UPDATE SET method=excluded.method, "
                 "resolution=excluded.resolution, deposition_date=excluded.deposition_date, "
-                "instances=excluded.instances",
+                "instances=excluded.instances, antibody_chains=excluded.antibody_chains, "
+                "release_date=excluded.release_date",
                 rows,
             )
 
@@ -120,13 +139,15 @@ class Manifest:
 
     @staticmethod
     def _row_to_entry(row: tuple) -> Entry:
-        pdb_id, method, resolution, deposition_date, instances = row
+        pdb_id, method, resolution, deposition_date, instances, antibody_chains, release = row
         return Entry(
             pdb_id=pdb_id,
             method=method,
             resolution=resolution,
             deposition_date=deposition_date,
             instances=_instances_from_json(instances),
+            antibody_chains=json.loads(antibody_chains),
+            release_date=release,
         )
 
     # stage status --------------------------------------------------------
@@ -168,6 +189,22 @@ class Manifest:
             params += [requires, DONE]
         query += " ORDER BY e.pdb_id"
         return [r[0] for r in self._con.execute(query, params)]
+
+    # per-stage results ---------------------------------------------------
+
+    def put_result(self, pdb_id: str, stage: str, data: dict) -> None:
+        with self._con:
+            self._con.execute(
+                "INSERT INTO results VALUES (?, ?, ?) "
+                "ON CONFLICT(pdb_id, stage) DO UPDATE SET data=excluded.data",
+                (pdb_id, stage, json.dumps(data)),
+            )
+
+    def get_result(self, pdb_id: str, stage: str) -> dict | None:
+        row = self._con.execute(
+            "SELECT data FROM results WHERE pdb_id = ? AND stage = ?", (pdb_id, stage)
+        ).fetchone()
+        return json.loads(row[0]) if row else None
 
     def summary(self) -> dict[str, dict[str, int]]:
         """{stage: {status: count}}"""

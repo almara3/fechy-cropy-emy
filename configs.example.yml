@@ -13,3 +13,10 @@ query:
 
 fetch:
   workers: 4
+
+annotate:
+  contact_cutoff: 5.0
+  min_antigen_residues: 5
+  min_cdr_fraction: 0.5
+  anarcii_fallback: true
+  workers: 4

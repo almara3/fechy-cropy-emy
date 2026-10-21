@@ -64,9 +64,14 @@ def test_filters_are_configurable(cfg):
 
 
 def _server(content: bytes):
+    """Serves the SAbDab2 summary and PDBe release dates; records summary downloads."""
     calls = []
 
     def handler(request):
+        if request.url.host == "www.ebi.ac.uk":
+            ids = request.url.params["q"].split("(")[1].rstrip(")").split(" OR ")
+            docs = [{"pdb_id": i, "release_date": "2020-01-31T01:00:00Z"} for i in ids]
+            return httpx.Response(200, json={"response": {"numFound": len(docs), "docs": docs}})
         calls.append(str(request.url))
         return httpx.Response(200, content=content)
 
@@ -85,6 +90,30 @@ def test_run_downloads_once_and_writes_manifest(cfg, manifest):
     assert cfg.summary_path.exists()
     assert manifest.get_status("7kmg", query.STAGE) == DONE
     assert len(manifest.get_entry("7kmg").instances) == 2
+    assert manifest.get_entry("7kmg").release_date == "2020-01-31"
+
+
+def test_release_dates_are_batched(cfg):
+    handler, _ = _server(b"")
+    requests = []
+
+    def recording(request):
+        requests.append(request)
+        return handler(request)
+
+    with make_client(cfg.http, transport=httpx.MockTransport(recording)) as client:
+        dates = query.release_dates(client, cfg.http, ["1aaa", "1bbb", "1ccc"], batch_size=2)
+    assert dates == {"1aaa": "2020-01-31", "1bbb": "2020-01-31", "1ccc": "2020-01-31"}
+    assert len(requests) == 2
+
+
+def test_sequences_and_antibody_chains(cfg):
+    entries = _select(cfg)
+    vfb = entries["1vfb"].instances[0]
+    assert vfb.vh_seq.startswith("QVQLQESGPGLVAPSQ")
+    assert vfb.cdrs["H3"] == "ARERDYRLDY" and vfb.cdrs["L2"] == "YTT"
+    assert entries["11ol"].instances[0].cdrs.keys() == {"H1", "H2", "H3"}
+    assert entries["7kmg"].antibody_chains == ["A", "B", "D", "E"]
 
 
 def test_run_rejects_unexpected_download(cfg, manifest):

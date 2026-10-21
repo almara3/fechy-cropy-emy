@@ -38,6 +38,20 @@ class FetchConfig:
 
 
 @dataclass
+class AnnotateConfig:
+    # heavy-atom distance defining antibody-antigen contacts (Angstrom)
+    contact_cutoff: float = 5.0
+    # antigen chains with fewer resolved residues are dropped
+    min_antigen_residues: int = 5
+    # an antigen chain is kept only if at least this fraction of the antibody
+    # residues contacting it lie in CDRs (rejects framework binders and packing)
+    min_cdr_fraction: float = 0.5
+    # number the chain with ANARCII when the SAbDab2 sequences are not found in it
+    anarcii_fallback: bool = True
+    workers: int = 4
+
+
+@dataclass
 class HttpConfig:
     timeout: float = 60.0
     retries: int = 3
@@ -50,6 +64,7 @@ class Config:
     http: HttpConfig = field(default_factory=HttpConfig)
     query: QueryConfig = field(default_factory=QueryConfig)
     fetch: FetchConfig = field(default_factory=FetchConfig)
+    annotate: AnnotateConfig = field(default_factory=AnnotateConfig)
 
     @property
     def manifest_path(self) -> Path:
