@@ -54,6 +54,21 @@ class AnnotateConfig:
 
 
 @dataclass
+class CropConfig:
+    # token budget of a crop (one token per residue, unresolved ones included)
+    crop_size: int = 256
+    # heavy-atom distance defining interface residues (Angstrom)
+    interface_cutoff: float = 5.0
+    # transition zone: fill sequence gaps up to this length between crop residues
+    max_gap_fill: int = 8
+    # shorter fragments are extended to this length
+    min_fragment_length: int = 3
+    # resolved residues within this distance of the crop are minimised with it
+    shell_cutoff: float = 10.0
+    workers: int = 4
+
+
+@dataclass
 class HttpConfig:
     timeout: float = 60.0
     retries: int = 3
@@ -67,6 +82,7 @@ class Config:
     query: QueryConfig = field(default_factory=QueryConfig)
     fetch: FetchConfig = field(default_factory=FetchConfig)
     annotate: AnnotateConfig = field(default_factory=AnnotateConfig)
+    crop: CropConfig = field(default_factory=CropConfig)
 
     @property
     def manifest_path(self) -> Path:

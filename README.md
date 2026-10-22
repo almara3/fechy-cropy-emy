@@ -22,7 +22,7 @@ stopped.
 | 1 query | `fce query [--refresh]` | antibody–antigen entries from the SAbDab2 summary |
 | 2 fetch | `fce fetch [--retry-failed]` | `<work_dir>/cif/<xy>/<id>_updated.cif.gz` |
 | 3 annotate | `fce annotate [--retry-failed]` | resolved antibody/antigen chains, CDRs, interface, one copy per entry |
-| 4 crop | *todo* | interface crop (default 256 residues) + minimisation region |
+| 4 crop | `fce crop [--retry-failed]` | interface crop (default 256 tokens) + minimisation shell |
 | 5 minimise | *todo* | restrained OpenMM minimisation |
 | 6 export | *todo* | OpenFold3 training inputs |
 | 7 split | *todo* | deduplicated, clustered train/val split |
@@ -48,11 +48,30 @@ if they are protein, have ≥ 5 resolved residues and are bound through the
 CDRs: at least 4 of the contacting antibody residues lie in CDRs and they
 make up at least 25 % of them (contacts = heavy atoms within 5 Å). The count
 removes stray and framework contacts; the fraction is low on purpose because
-very large interfaces also bury much framework (1BGX: 27 of 74 in CDRs). This keeps antibodies that are themselves antigens
-(anti-idiotypes) when the binding is CDR-mediated and drops framework binders
+very large interfaces also bury much framework (1BGX: 27 of 74 in CDRs).
+This keeps antibodies that are themselves antigens (anti-idiotypes) when the binding is CDR-mediated and drops framework binders
 such as protein A/L. Of the remaining copies the one with the largest, most
 complete interface is kept. Residues are identified by `label_seq_id`
 throughout, i.e. their position in the full deposited sequence.
+
+### Cropping (stage 4)
+
+The cropping itself (`fechy_cropy_emy.cropping`) is generic: chains are sorted
+into groups and the interface between the groups is cropped; the stage puts
+the antibody chains in one group and the antigen chains in the other.
+
+1. Interface residues: resolved residues with heavy atoms within 5 Å of
+   another group.
+2. Resolved residues are ranked by distance (CA) to the nearest interface
+   residue, ties broken by distance to the interface centre, so an interface
+   larger than the budget is cut down to its central part.
+3. Residues are added in that order while the expanded crop fits the budget
+   (`crop_size`, default 256 tokens). Expansion builds the transition zone:
+   sequence gaps of ≤ 8 residues between crop residues are filled, including
+   unresolved residues (masked tokens), and fragments shorter than 3 residues
+   are extended.
+4. Resolved residues within 10 Å of the crop form the shell that is
+   minimised together with the crop (stage 5) but not used for training.
 
 PDB release dates come from the PDBe search index (stage 1); they are needed
 to split the data against the OpenFold3 training cutoff (2025-06-30 for the
