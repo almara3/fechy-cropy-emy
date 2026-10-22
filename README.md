@@ -45,12 +45,14 @@ the mmCIF (scFv segment ids such as `N1`/`N2` map to domains of chain `N`) and
 the variable domain and IMGT CDRs are found by matching the SAbDab2 sequences;
 ANARCII numbers the chain if they cannot be matched. Antigen chains are kept
 if they are protein, have ≥ 5 resolved residues and are bound through the
-CDRs: at least 4 of the contacting antibody residues lie in CDRs and they
-make up at least 25 % of them (contacts = heavy atoms within 5 Å). The count
-removes stray and framework contacts; the fraction is low on purpose because
-very large interfaces also bury much framework (1BGX: 27 of 74 in CDRs).
-This keeps antibodies that are themselves antigens (anti-idiotypes) when the binding is CDR-mediated and drops framework binders
-such as protein A/L. Of the remaining copies the one with the largest, most
+CDRs: at least one of the contacting antibody residues lies in a CDR and the
+CDR residues make up at least 25 % of them (contacts = heavy atoms within
+5 Å). The fraction drops framework binders such as protein A/L (1DEE: 1 of 16
+in CDRs) and is low on purpose because very large interfaces also bury much
+framework (1BGX: 27 of 74). A single CDR contact suffices so that neighbouring
+chains of multi-chain antigens touching only the edge of the epitope stay in
+(1CZ8: the second VEGF chain, 3 of 3). This keeps antibodies that are
+themselves antigens (anti-idiotypes) when the binding is CDR-mediated. Of the remaining copies the one with the largest, most
 complete interface is kept. Residues are identified by `label_seq_id`
 throughout, i.e. their position in the full deposited sequence.
 

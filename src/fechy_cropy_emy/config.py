@@ -46,7 +46,7 @@ class AnnotateConfig:
     # an antigen chain is kept only if at least this many of the antibody residues
     # contacting it lie in CDRs, and at least this fraction of them
     # (rejects framework binders such as protein A/L and stray contacts)
-    min_cdr_residues: int = 4
+    min_cdr_residues: int = 1
     min_cdr_fraction: float = 0.25
     # number the chain with ANARCII when the SAbDab2 sequences are not found in it
     anarcii_fallback: bool = True

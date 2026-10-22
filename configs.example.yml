@@ -17,7 +17,7 @@ fetch:
 annotate:
   contact_cutoff: 5.0
   min_antigen_residues: 5
-  min_cdr_residues: 4
+  min_cdr_residues: 1
   min_cdr_fraction: 0.25
   anarcii_fallback: true
   workers: 4

@@ -183,3 +183,15 @@ def test_anarcii_finds_both_domains_of_an_scfv():
     assert [d.chain_type for d in domains] == ["H", "K"]
     assert domains[0].start == 0 and domains[1].start >= len(vh)
     assert "3" in domains[0].cdr_ranges()
+
+
+@pytest.mark.parametrize(
+    "setting, reason",
+    [
+        ({"min_cdr_residues": 1000}, "too few CDR contacts"),
+        ({"min_cdr_fraction": 1.01}, "interface not CDR-mediated"),
+    ],
+)
+def test_cdr_rule_reasons(entry, setting, reason):
+    with pytest.raises(Rejected, match=f"C: {reason} \\(\\d+ of \\d+ contacting"):
+        annotate.annotate_entry(entry, VFB, AnnotateConfig(anarcii_fallback=False, **setting))
