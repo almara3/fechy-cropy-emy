@@ -7,10 +7,13 @@ For every SAbDab2 instance of an entry:
   ``N``. The variable domain and CDRs are found by matching the SAbDab2 VH/VL
   and CDR sequences, with ANARCII as fallback.
 * antigen chains are kept if they are protein, have enough resolved residues
-  and are bound through the CDRs: at least ``min_cdr_fraction`` of the antibody
-  residues contacting the chain lie in CDRs. This also admits antigen chains
-  that are antibodies themselves (anti-idiotypes) when the binding is
-  CDR-mediated, and drops framework binders such as protein A/L.
+  and are bound through the CDRs: at least ``min_cdr_residues`` of the antibody
+  residues contacting the chain lie in CDRs, and they make up at least
+  ``min_cdr_fraction`` of them. The count drops stray and framework contacts
+  (protein A/L); the fraction is kept low because very large interfaces (e.g.
+  1BGX, a Fab in the DNA cleft of Taq polymerase) also bury much framework.
+  This admits antigen chains that are antibodies themselves (anti-idiotypes)
+  when the binding is CDR-mediated.
 
 The copy with the largest, most complete interface is kept:
 score = (paratope + epitope residues) * resolved fraction of the variable domains.
@@ -64,7 +67,8 @@ class ChainAnnotation:
     # antibody chains: variable domain range and CDRs ("H1" -> [start, end])
     v_domain: list[int] | None = None
     cdrs: dict[str, list[int]] = field(default_factory=dict)
-    # antigen chains: fraction of contacting antibody residues that lie in CDRs
+    # antigen chains: number and fraction of contacting antibody residues in CDRs
+    cdr_contacts: int | None = None
     cdr_fraction: float | None = None
     is_antibody: bool = False
 
@@ -270,9 +274,13 @@ def annotate_instance(
             dropped[chain_id] = "no contact"
             continue
         contacting = {ab_res for ab_res, _ in pairs}
-        cdr_fraction = len(contacting & cdr_residues) / len(contacting)
-        if cdr_fraction < cfg.min_cdr_fraction:
-            dropped[chain_id] = f"interface not CDR-mediated (CDR fraction {cdr_fraction:.2f})"
+        cdr_contacts = len(contacting & cdr_residues)
+        cdr_fraction = cdr_contacts / len(contacting)
+        if cdr_contacts < cfg.min_cdr_residues or cdr_fraction < cfg.min_cdr_fraction:
+            dropped[chain_id] = (
+                f"interface not CDR-mediated ({cdr_contacts} of {len(contacting)} "
+                "contacting antibody residues in CDRs)"
+            )
             continue
         for ab_chain, seq_id in contacting:
             paratope[ab_chain].add(seq_id)
@@ -287,6 +295,7 @@ def annotate_instance(
                 seq_end=len(chain.sequence),
                 n_resolved=len(chain.residues),
                 interface=sorted({ag_res for _, ag_res in pairs}),
+                cdr_contacts=cdr_contacts,
                 cdr_fraction=round(cdr_fraction, 3),
                 is_antibody=chain_id in entry.antibody_chains,
             )

@@ -43,9 +43,11 @@ class AnnotateConfig:
     contact_cutoff: float = 5.0
     # antigen chains with fewer resolved residues are dropped
     min_antigen_residues: int = 5
-    # an antigen chain is kept only if at least this fraction of the antibody
-    # residues contacting it lie in CDRs (rejects framework binders and packing)
-    min_cdr_fraction: float = 0.5
+    # an antigen chain is kept only if at least this many of the antibody residues
+    # contacting it lie in CDRs, and at least this fraction of them
+    # (rejects framework binders such as protein A/L and stray contacts)
+    min_cdr_residues: int = 4
+    min_cdr_fraction: float = 0.25
     # number the chain with ANARCII when the SAbDab2 sequences are not found in it
     anarcii_fallback: bool = True
     workers: int = 4

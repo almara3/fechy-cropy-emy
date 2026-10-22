@@ -40,7 +40,7 @@ def test_annotates_1vfb(entry):
     assert heavy.v_domain[0] == 1
     assert set(heavy.cdrs) == {"H1", "H2", "H3"} and set(light.cdrs) == {"L1", "L2", "L3"}
     assert antigen.interface and heavy.interface and light.interface
-    assert antigen.cdr_fraction >= 0.5
+    assert antigen.cdr_contacts >= 4 and antigen.cdr_fraction >= 0.25
     assert not antigen.is_antibody
     assert ann.score > 0
 
@@ -73,7 +73,12 @@ def test_unusable_antigen_chains_are_dropped(entry):
 
 @pytest.mark.parametrize(
     "setting",
-    [{"min_cdr_fraction": 1.01}, {"min_antigen_residues": 1000}, {"contact_cutoff": 0.1}],
+    [
+        {"min_cdr_fraction": 1.01},
+        {"min_cdr_residues": 1000},
+        {"min_antigen_residues": 1000},
+        {"contact_cutoff": 0.1},
+    ],
 )
 def test_entry_without_usable_antigen_is_rejected(entry, setting):
     with pytest.raises(Rejected, match="no usable antigen chain"):
