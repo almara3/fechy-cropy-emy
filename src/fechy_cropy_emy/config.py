@@ -78,6 +78,28 @@ class CropConfig:
 
 
 @dataclass
+class MinimiseConfig:
+    # harmonic position restraints on heavy atoms (kcal/mol/A^2): weak in the
+    # crop, rising linearly with the distance from the crop to `restraint_edge`
+    # at the outer edge of the shell
+    restraint_crop: float = 2.5
+    restraint_edge: float = 10.0
+    # ligands, glycans, ions and modified residues stay at their positions
+    restraint_frozen: float = 1000.0
+    # convergence tolerance (kJ/mol/nm, OpenMM default) and iteration limit (0: none)
+    tolerance: float = 10.0
+    max_iterations: int = 5000
+    # non-bonded and GB cutoff (Angstrom)
+    nonbonded_cutoff: float = 16.0
+    # OpenFF force field for the non-bonded terms of frozen ligands, NAGL charge model
+    small_molecule_forcefield: str = "openff-2.2.0"
+    charge_model: str = "openff-gnn-am1bcc-1.0.0.pt"
+    # OpenMM platform ("" = fastest available)
+    platform: str = ""
+    workers: int = 2
+
+
+@dataclass
 class HttpConfig:
     timeout: float = 60.0
     retries: int = 3
@@ -92,6 +114,7 @@ class Config:
     fetch: FetchConfig = field(default_factory=FetchConfig)
     annotate: AnnotateConfig = field(default_factory=AnnotateConfig)
     crop: CropConfig = field(default_factory=CropConfig)
+    minimise: MinimiseConfig = field(default_factory=MinimiseConfig)
 
     @property
     def manifest_path(self) -> Path:
@@ -104,6 +127,14 @@ class Config:
     @property
     def cif_dir(self) -> Path:
         return self.work_dir / "cif"
+
+    @property
+    def ccd_dir(self) -> Path:
+        return self.work_dir / "ccd"
+
+    @property
+    def minimised_dir(self) -> Path:
+        return self.work_dir / "minimised"
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

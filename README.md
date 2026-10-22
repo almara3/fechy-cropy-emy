@@ -23,7 +23,7 @@ stopped.
 | 2 fetch | `fce fetch [--retry-failed]` | `<work_dir>/cif/<xy>/<id>_updated.cif.gz` |
 | 3 annotate | `fce annotate [--retry-failed]` | resolved antibody/antigen chains, CDRs, interface, one copy per entry |
 | 4 crop | `fce crop [--retry-failed]` | interface crop (default 256 tokens) + minimisation shell |
-| 5 minimise | *todo* | restrained OpenMM minimisation |
+| 5 minimise | `fce minimise [--retry-failed]` | `<work_dir>/minimised/<id>.cif.gz`: crop + shell with minimised coordinates |
 | 6 export | *todo* | OpenFold3 training inputs |
 | 7 split | *todo* | deduplicated, clustered train/val split |
 
@@ -112,6 +112,37 @@ never inside a residue. Other bonds are kept whole:
 - free ligand groups (e.g. a free oligosaccharide antigen) enter whole.
 
 A unit whose required partners do not fit the budget is not added.
+
+### Minimisation (stage 5)
+
+Crop and shell are minimised together with OpenMM (Amber14: ff14SB, OL15/OL3,
+ion parameters; GB/OBC2 implicit solvent). Only the crop is used for training.
+
+- **Cut ends** of protein fragments get neutral caps (ACE before the first
+  residue, NME after the last) instead of charged termini. The cap atoms take
+  the real coordinates of the neighbouring residue (C, O, CA / N, CA) where it
+  is resolved; next to unresolved residues they are built with ideal geometry
+  (the orientation farthest from other atoms) and left unrestrained. True chain
+  termini stay charged. Gaps of up to 2 resolved residues between fragments are
+  added to the region so that caps do not collide. Cut nucleic-acid fragments
+  lose their 5' phosphate (5'-terminal templates).
+- **Ligands, glycan sugars, ions and modified residues are frozen** but
+  interact with the protein through their full non-bonded terms: ions with
+  Amber parameters, everything else with OpenFF (Sage) Lennard-Jones and NAGL
+  partial charges, built from the PDBe Chemical Component Dictionary (cached
+  in `<work_dir>/ccd/`). If that fails, a unit gets element Lennard-Jones only
+  and is reported under `frozen_steric_only`. Non-bonded interactions are
+  excluded between covalently linked units (e.g. glycan and Asn).
+- **Restraints** on heavy atoms: 2.5 kcal/mol/Å² in the crop, rising linearly
+  with the distance from the crop to 10 kcal/mol/Å² at the outer edge of the
+  shell. On 1FLR this gives a crop RMSD of 0.32 Å (95 % of atoms < 0.6 Å; the
+  largest shifts are surface side-chain tips such as Arg/Lys/Gln/Ser).
+- MSE is minimised as MET (as in OpenFold3) and written back as MSE.
+
+The output contains only the original heavy atoms (no hydrogens, caps or atoms
+added by PDBFixer). Metrics per entry: energies, crop RMSD, largest shift,
+parametrised and steric-only frozen units. OpenMM uses the fastest platform
+(CUDA on a GPU machine); on a 12-core CPU an entry takes about 15 s.
 
 PDB release dates come from the PDBe search index (stage 1); they are needed
 to split the data against the OpenFold3 training cutoff (2025-06-30 for the

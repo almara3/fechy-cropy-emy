@@ -30,3 +30,15 @@ crop:
   unresolved_atomized_tokens: 10
   shell_cutoff: 10.0
   workers: 4
+
+minimise:
+  restraint_crop: 2.5      # kcal/mol/A^2
+  restraint_edge: 10.0
+  restraint_frozen: 1000.0
+  tolerance: 10.0          # kJ/mol/nm
+  max_iterations: 5000
+  nonbonded_cutoff: 16.0   # Angstrom
+  small_molecule_forcefield: openff-2.2.0
+  charge_model: openff-gnn-am1bcc-1.0.0.pt
+  platform: ""             # fastest available; CUDA, OpenCL or CPU
+  workers: 2

@@ -14,9 +14,14 @@ dependencies:
   - typer>=0.12
   # chain annotation (antibody vs antigen); pulls in pytorch (CPU is enough)
   - anarcii>=2.0.8
-  # energy minimisation
+  # energy minimisation; ligands get OpenFF non-bonded terms with NAGL charges
   - openmm>=8.1
   - pdbfixer>=1.9
+  - openmmforcefields
+  - openff-toolkit
+  - openff-nagl
+  - openff-nagl-models
+  - rdkit
   # dataset split (sequence clustering)
   - mmseqs2
   # dev

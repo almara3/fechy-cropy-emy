@@ -9,7 +9,7 @@ from typing import Optional
 import typer
 import yaml
 
-from fechy_cropy_emy import annotate, crop, fetch, query
+from fechy_cropy_emy import annotate, crop, fetch, minimise, query
 from fechy_cropy_emy.config import Config, load_config
 from fechy_cropy_emy.http import make_client
 from fechy_cropy_emy.manifest import Manifest
@@ -80,6 +80,20 @@ def crop_cmd(
     cfg = _setup(config, work_dir)
     with Manifest(cfg.manifest_path) as manifest:
         counts = crop.run(cfg, manifest, retry_failed=retry_failed, limit=limit)
+    typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()))
+
+
+@app.command("minimise")
+def minimise_cmd(
+    config: Optional[Path] = ConfigOpt,
+    work_dir: Optional[Path] = WorkDirOpt,
+    retry_failed: bool = typer.Option(False, help="Retry entries that failed before."),
+    limit: Optional[int] = typer.Option(None, help="Minimise at most this many entries."),
+) -> None:
+    """Stage 5: restrained energy minimisation of crop and shell."""
+    cfg = _setup(config, work_dir)
+    with Manifest(cfg.manifest_path) as manifest, make_client(cfg.http) as client:
+        counts = minimise.run(cfg, manifest, client, retry_failed=retry_failed, limit=limit)
     typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()))
 
 
