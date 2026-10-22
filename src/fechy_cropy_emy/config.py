@@ -28,7 +28,12 @@ class QueryConfig:
     antibody_types: list[str] = field(
         default_factory=lambda: ["FAB", "FV", "SD-H", "SD-L", "VNAR", "FAB+FC"]
     )
-    antigen_types: list[str] = field(default_factory=lambda: ["PROTEIN", "PEPTIDE"])
+    # everything OpenFold3 can model; copies whose only antigen is an ion are dropped
+    antigen_types: list[str] = field(
+        default_factory=lambda: [
+            "PROTEIN", "PEPTIDE", "HAPTEN", "SUGAR", "NUCLEOTIDE", "DNA", "RNA"
+        ]
+    )  # fmt: skip
 
 
 @dataclass
@@ -41,8 +46,9 @@ class FetchConfig:
 class AnnotateConfig:
     # heavy-atom distance defining antibody-antigen contacts (Angstrom)
     contact_cutoff: float = 5.0
-    # antigen chains with fewer resolved residues are dropped
-    min_antigen_residues: int = 5
+    # antigen chains with fewer resolved residues are dropped (OpenFold3 removes
+    # polymers with up to 3 resolved residues)
+    min_antigen_residues: int = 4
     # an antigen chain is kept only if at least this many of the antibody residues
     # contacting it lie in CDRs, and at least this fraction of them
     # (rejects framework binders such as protein A/L and stray contacts)
@@ -63,6 +69,9 @@ class CropConfig:
     max_gap_fill: int = 8
     # shorter fragments are extended to this length
     min_fragment_length: int = 3
+    # token cost assumed for an unresolved modified residue (OpenFold3 tokenises
+    # modified residues per atom; the atoms of unresolved ones are unknown here)
+    unresolved_atomized_tokens: int = 10
     # resolved residues within this distance of the crop are minimised with it
     shell_cutoff: float = 10.0
     workers: int = 4

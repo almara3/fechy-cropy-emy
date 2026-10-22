@@ -9,14 +9,14 @@ http:
 query:
   methods: [XRAY, ELECTRON_MICROSCOPY]
   max_resolution: 3.5
-  antigen_types: [PROTEIN, PEPTIDE]
+  antigen_types: [PROTEIN, PEPTIDE, HAPTEN, SUGAR, NUCLEOTIDE, DNA, RNA]
 
 fetch:
   workers: 4
 
 annotate:
   contact_cutoff: 5.0
-  min_antigen_residues: 5
+  min_antigen_residues: 4
   min_cdr_residues: 1
   min_cdr_fraction: 0.25
   anarcii_fallback: true
@@ -27,5 +27,6 @@ crop:
   interface_cutoff: 5.0
   max_gap_fill: 8
   min_fragment_length: 3
+  unresolved_atomized_tokens: 10
   shell_cutoff: 10.0
   workers: 4

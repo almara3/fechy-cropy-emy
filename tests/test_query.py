@@ -21,8 +21,10 @@ def test_short_pdb_id():
 
 def test_default_filters(cfg):
     entries = _select(cfg)
-    # dropped: 1a3l (hapten only), 11or (no antigen), 10ev (4.2 A), 2kh2 (NMR)
-    assert sorted(entries) == ["10ie", "10ja", "11ol", "12er", "1vfb", "7kmg"]
+    # dropped: 11or (no antigen), 10ev (4.2 A), 2kh2 (NMR), 1ad9 (only an ion)
+    assert sorted(entries) == [
+        "10ie", "10ja", "11ol", "12er", "1a3l", "1flr", "1keg", "1s3k", "1vfb", "2aep", "7kmg",
+    ]  # fmt: skip
 
 
 def test_instances_are_grouped_per_entry(cfg):
@@ -53,11 +55,14 @@ def test_instance_fields(cfg):
 
 def test_filters_are_configurable(cfg):
     cfg.query.max_resolution = 2.0
-    assert sorted(_select(cfg)) == ["1vfb"]
+    assert sorted(_select(cfg)) == ["1a3l", "1flr", "1s3k", "1vfb"]
 
     cfg.query.max_resolution = 3.5
     cfg.query.antigen_types = ["PROTEIN"]
-    assert "12er" not in _select(cfg)  # peptide antigen
+    entries = _select(cfg)
+    assert "12er" not in entries  # peptide antigen
+    assert "1a3l" not in entries and "1keg" not in entries  # hapten, DNA
+    assert "2aep" in entries  # PROTEIN|SUGAR still has a protein
 
     cfg.query.antibody_types = ["SD-H"]
     assert sorted(_select(cfg)) == ["11ol"]
@@ -81,8 +86,8 @@ def _server(content: bytes):
 def test_run_downloads_once_and_writes_manifest(cfg, manifest):
     handler, calls = _server(SAMPLE.read_bytes())
     with make_client(cfg.http, transport=httpx.MockTransport(handler)) as client:
-        assert query.run(cfg, manifest, client) == 6
-        assert query.run(cfg, manifest, client) == 6  # cached summary
+        assert query.run(cfg, manifest, client) == 11
+        assert query.run(cfg, manifest, client) == 11  # cached summary
         assert len(calls) == 1
         query.run(cfg, manifest, client, refresh=True)
         assert len(calls) == 2

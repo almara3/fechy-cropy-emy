@@ -81,7 +81,7 @@ def test_unusable_antigen_chains_are_dropped(entry):
     ],
 )
 def test_entry_without_usable_antigen_is_rejected(entry, setting):
-    with pytest.raises(Rejected, match="no usable antigen chain"):
+    with pytest.raises(Rejected, match="no usable antigen "):
         annotate.annotate_entry(entry, VFB, AnnotateConfig(anarcii_fallback=False, **setting))
 
 
@@ -195,3 +195,47 @@ def test_anarcii_finds_both_domains_of_an_scfv():
 def test_cdr_rule_reasons(entry, setting, reason):
     with pytest.raises(Rejected, match=f"C: {reason} \\(\\d+ of \\d+ contacting"):
         annotate.annotate_entry(entry, VFB, AnnotateConfig(anarcii_fallback=False, **setting))
+
+
+def _fixture_entry(cfg, pdb_id):
+    rows = query.read_summary(FIXTURES / "sabdab2_summary_sample.csv")
+    return {e.pdb_id: e for e in query.select_entries(rows, cfg.query)}[pdb_id]
+
+
+def test_hapten_is_found_by_contact(cfg):
+    entry = _fixture_entry(cfg, "1flr")
+    ann = annotate.annotate_entry(entry, FIXTURES / "1flr_updated.cif.gz", CFG)
+    # SAbDab2 names the hapten "A", which is the label id of a protein chain
+    assert ann.dropped_antigens == {"A": "not found (non-protein ligand?)"}
+    (fluorescein,) = ann.ligands
+    assert fluorescein.residues == [["C", "600", "FLU"]]
+    assert fluorescein.n_heavy == 25 and fluorescein.cdr_contacts >= 1
+    assert [c.role for c in ann.chains] == [HEAVY, LIGHT]
+
+
+def test_free_glycan_antigen_is_one_group(cfg):
+    entry = _fixture_entry(cfg, "1s3k")
+    (lewis_y,) = annotate.annotate_entry(entry, FIXTURES / "1s3k_updated.cif.gz", CFG).ligands
+    assert [r[2] for r in lewis_y.residues] == ["NDG", "GAL", "FUC", "FUC"]
+
+
+def test_dna_antigen_chain(cfg):
+    entry = _fixture_entry(cfg, "1keg")
+    ann = annotate.annotate_entry(entry, FIXTURES / "1keg_updated.cif.gz", CFG)
+    antigen = _chains(ann)["antigen"]
+    assert antigen.auth_chain == "A" and antigen.n_resolved == 4
+    assert not ann.ligands  # the nickel ion is not an antigen
+
+
+def test_polymer_type_must_match_sabdab_types(cfg):
+    entry = _fixture_entry(cfg, "1keg")
+    entry.instances[0].antigen_types = ["PROTEIN"]
+    with pytest.raises(Rejected, match="nucleic acid, SAbDab2 lists no DNA/RNA"):
+        annotate.annotate_entry(entry, FIXTURES / "1keg_updated.cif.gz", CFG)
+
+
+def test_ligands_need_a_ligand_type(cfg):
+    entry = _fixture_entry(cfg, "1flr")
+    entry.instances[0].antigen_types = ["PROTEIN"]
+    with pytest.raises(Rejected, match="no usable antigen"):
+        annotate.annotate_entry(entry, FIXTURES / "1flr_updated.cif.gz", CFG)

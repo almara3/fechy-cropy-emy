@@ -42,10 +42,11 @@ class AnarciiNumberer:
     # shorter remainders cannot hold another variable domain
     MIN_DOMAIN_LENGTH = 70
 
-    def __init__(self, mode: str = "accuracy", cpu: bool = False):
+    def __init__(self, mode: str = "accuracy", cpu: bool = False, ncpu: int = -1):
         from anarcii import Anarcii
 
-        self._model = Anarcii(seq_type="antibody", mode=mode, cpu=cpu)
+        # ncpu sets the torch thread count (-1: all cores)
+        self._model = Anarcii(seq_type="antibody", mode=mode, cpu=cpu, ncpu=ncpu)
 
     def __call__(self, sequences: list[str]) -> list[list[Domain]]:
         return [self._domains(seq) for seq in sequences]

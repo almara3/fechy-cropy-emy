@@ -1,52 +1,77 @@
-"""Interface cropping, independent of what the chains are.
+"""Interface cropping, independent of what the molecules are.
 
-Chains are sorted into groups (e.g. antibody vs antigen, receptor vs ligand);
-the interface is formed by resolved residues of different groups with heavy
-atoms within ``interface_cutoff``. The crop
+Polymer chains (or residue ranges of them) and ligand residues (small
+molecules, ions, glycan sugars) are sorted into groups, e.g. antibody vs
+antigen; ligands may also be context (group None), which can be cropped but
+does not define the interface. The interface is formed by units of different
+groups with heavy atoms within ``interface_cutoff``. The crop
 
-1. ranks resolved residues by distance to the nearest interface residue
-   (representative atom: CA), ties broken by distance to the interface centre,
-   so that an interface larger than the budget is cut down to its central part;
-2. adds residues in that order while the *expanded* crop fits ``crop_size``
+1. ranks units (resolved polymer residues and ligand residues) by distance to
+   the nearest interface unit (representative atom: CA, C1' or centroid), ties
+   broken by distance to the interface centre, so that an interface larger than
+   the budget is cut down to its central part;
+2. adds units in that order while the *expanded* crop fits ``crop_size``
    tokens. Expansion builds the transition zone: sequence gaps of at most
    ``max_gap_fill`` residues between selected residues of a chain are filled
    (including unresolved residues, which become masked tokens) and fragments
-   shorter than ``min_fragment_length`` are extended;
-3. adds a shell of resolved residues within ``shell_cutoff`` of the crop. Crop
-   plus shell is the region that is energy-minimised; only the crop is used
-   for training.
+   shorter than ``min_fragment_length`` are extended. Units that do not fit are
+   skipped; the crop stops after ``MAX_MISFITS`` of them in a row;
+3. adds a shell of units within ``shell_cutoff`` of the crop. Crop plus shell
+   is the region that is energy-minimised; only the crop is used for training.
 
-Bonds between residues that are not sequence neighbours (disulfides) are never
-cut: when one partner enters the crop (or the shell) the other one is added
-too, with its own transition zone, and a residue whose partner does not fit
-the budget is not added. Partners outside the selected chains cannot be added;
-such bonds are counted in ``n_cut_bonds``.
-
-Residues are identified by (auth chain id, label_seq_id); one residue = one token.
+Tokens follow OpenFold3: one per standard residue, one per heavy atom for
+modified residues and ligands. The crop only cuts peptide/phosphodiester bonds
+between polymer residues. Other bonds are kept whole: disulfide partners are
+added together, a ligand residue only enters with the residue it hangs on (so
+glycans are trimmed from their tips) and a free ligand group enters whole.
+Disulfide partners outside the selected chains cannot be added; such bonds are
+counted in ``n_cut_bonds``.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from fechy_cropy_emy.config import CropConfig
-from fechy_cropy_emy.structure import PolymerChain
+from fechy_cropy_emy.structure import (
+    STANDARD_RESIDUES,
+    LigandKey,
+    LigandResidue,
+    PolymerChain,
+    ResidueKey,
+    heavy_atom_coords,
+)
 
-ResidueKey = tuple[str, int]
+Key = ResidueKey | LigandKey
+# consecutive units that do not fit the budget before the crop is finished
+MAX_MISFITS = 25
 
 
 @dataclass
 class ChainSelection:
-    """A chain (or a residue range of it) that may be cropped."""
+    """A polymer chain (or a residue range of it) that may be cropped."""
 
     auth_chain: str
     group: str  # the interface is computed between different groups
     seq_start: int = 1
     seq_end: int | None = None  # None: up to the end of the chain
     role: str = ""  # free label carried into the result (e.g. heavy, antigen)
+
+
+@dataclass
+class LigandSelection:
+    """A ligand residue that may be cropped."""
+
+    residue: LigandResidue
+    group: str | None  # None: context, not part of the interface
+    # units that must be in the crop with it: the residue it hangs on, or the
+    # other members of a free ligand group
+    requires: list[Key] = field(default_factory=list)
+    role: str = ""
 
 
 @dataclass
@@ -64,13 +89,26 @@ class CropChain:
 
 
 @dataclass
+class CropLigand:
+    label_asym: str
+    seq_id: str
+    auth_chain: str
+    name: str
+    group: str | None
+    role: str
+    n_heavy: int
+    shell: bool = False  # only in the minimisation shell
+
+
+@dataclass
 class Crop:
     n_tokens: int
-    n_resolved: int
-    n_interface: int  # interface residues of the whole structure
+    n_resolved: int  # resolved polymer residues and ligand residues in the crop
+    n_interface: int  # interface units of the whole structure
     n_interface_in_crop: int
     n_fragments: int
     chains: list[CropChain]
+    ligands: list[CropLigand] = field(default_factory=list)
     # bonds with one partner in the crop and the other outside the selections
     n_cut_bonds: int = 0
 
@@ -81,6 +119,7 @@ class Crop:
     def from_dict(cls, data: dict) -> Crop:
         data = dict(data)
         data["chains"] = [CropChain(**c) for c in data["chains"]]
+        data["ligands"] = [CropLigand(**c) for c in data.get("ligands", [])]
         return cls(**data)
 
 
@@ -127,11 +166,32 @@ def expand(
 
 
 def _representative(residue) -> np.ndarray:
-    atom = residue.find_atom("CA", "*")
-    if atom is not None:
-        return np.array([atom.pos.x, atom.pos.y, atom.pos.z])
-    heavy = [a.pos for a in residue if not a.is_hydrogen()]
-    return np.mean([[p.x, p.y, p.z] for p in heavy], axis=0)
+    for name in ("CA", "C1'"):
+        atom = residue.find_atom(name, "*")
+        if atom is not None:
+            return np.array([atom.pos.x, atom.pos.y, atom.pos.z])
+    return np.mean(heavy_atom_coords(residue), axis=0)
+
+
+class _Units:
+    """Flat arrays over all croppable units with resolved atoms."""
+
+    def __init__(self):
+        self.keys: list[Key] = []
+        self.groups: list[str | None] = []
+        self.atoms: list[tuple[float, float, float]] = []
+        self.owner: list[int] = []
+        self.reps: list[np.ndarray] = []
+
+    def add(self, key: Key, group: str | None, residue) -> None:
+        xyz = heavy_atom_coords(residue)
+        if not xyz:
+            return
+        self.atoms.extend(xyz)
+        self.owner.extend([len(self.keys)] * len(xyz))
+        self.reps.append(_representative(residue))
+        self.keys.append(key)
+        self.groups.append(group)
 
 
 def crop_interface(
@@ -139,14 +199,15 @@ def crop_interface(
     selections: list[ChainSelection],
     cfg: CropConfig,
     bonds: list[tuple[ResidueKey, ResidueKey]] = (),
+    ligands: list[LigandSelection] = (),
 ) -> Crop:
     """Crop the interface between the groups; `bonds` (e.g. disulfides) are kept whole."""
-    ranges = {}
+    ranges: dict[int, tuple[int, int]] = {}
     for sel in selections:
         chain = chains[sel.auth_chain]
         end = len(chain.sequence) if sel.seq_end is None else sel.seq_end
         ranges[id(sel)] = (sel.seq_start, end)
-    if len({sel.group for sel in selections}) < 2:
+    if len({s.group for s in selections} | {lg.group for lg in ligands} - {None}) < 2:
         raise ValueError("cropping an interface needs at least two groups")
 
     def selection_of(key: ResidueKey) -> int | None:
@@ -156,119 +217,164 @@ def crop_interface(
                 return id(sel)
         return None
 
-    # bonds as (selection, position) pairs; None where a partner is not selectable
-    bond_ends = [
-        ((selection_of(a), a[1]), (selection_of(b), b[1]))
-        for a, b in bonds
-        if selection_of(a) is not None or selection_of(b) is not None
-    ]
+    def is_polymer(key: Key) -> bool:
+        return key[0] != "ligand"
 
-    def contains(region: dict[int, set[int]], end: tuple[int | None, int]) -> bool:
-        return end[0] is not None and end[1] in region.get(end[0], ())
+    # requirements between units; a ligand is only eligible if what it needs is
+    requires: dict[Key, set[Key]] = defaultdict(set)
+    for a, b in bonds:
+        requires[a].add(b)
+        requires[b].add(a)
+    candidates = {lg.residue.key: lg for lg in ligands}
+    for lg in ligands:
+        requires[lg.residue.key].update(lg.requires)
 
-    def unpaired(region: dict[int, set[int]]) -> list[tuple[int | None, int]]:
-        """Bond partners missing from `region` although the other end is in it."""
-        return [
-            y
-            for a, b in bond_ends
-            for x, y in ((a, b), (b, a))
-            if contains(region, x) and not contains(region, y)
-        ]
+    eligible_ligands = set(candidates)
+    changed = True
+    while changed:
+        changed = False
+        for key in list(eligible_ligands):
+            for req in requires[key]:
+                ok = selection_of(req) is not None if is_polymer(req) else req in eligible_ligands
+                if not ok:
+                    eligible_ligands.discard(key)
+                    changed = True
+                    break
 
-    # resolved residues and their heavy atoms
-    keys: list[ResidueKey] = []
-    group_of: list[str] = []
-    sel_of: dict[ResidueKey, ChainSelection] = {}
-    atom_xyz: list[np.ndarray] = []
-    atom_owner: list[int] = []
-    rep_xyz = []
+    def eligible(key: Key) -> bool:
+        return selection_of(key) is not None if is_polymer(key) else key in eligible_ligands
+
+    def cost(key: Key) -> int:
+        if not is_polymer(key):
+            return candidates[key].residue.n_heavy
+        chain = chains[key[0]]
+        if chain.residue_names[key[1] - 1] in STANDARD_RESIDUES:
+            return 1
+        residue = chain.residues.get(key[1])
+        return len(heavy_atom_coords(residue)) if residue else cfg.unresolved_atomized_tokens
+
+    # all units with resolved atoms
+    units = _Units()
     for sel in selections:
         start, end = ranges[id(sel)]
-        chain = chains[sel.auth_chain]
-        for seq_id, residue in sorted(chain.residues.items()):
-            if not start <= seq_id <= end:
-                continue
-            heavy = [a.pos for a in residue if not a.is_hydrogen()]
-            if not heavy:
-                continue
-            key = (sel.auth_chain, seq_id)
-            sel_of[key] = sel
-            atom_xyz.extend([p.x, p.y, p.z] for p in heavy)
-            atom_owner.extend([len(keys)] * len(heavy))
-            rep_xyz.append(_representative(residue))
-            keys.append(key)
-            group_of.append(sel.group)
-    atoms = np.asarray(atom_xyz, dtype=float)
-    owner = np.asarray(atom_owner)
-    reps = np.asarray(rep_xyz, dtype=float)
-    groups = np.asarray(group_of)
+        for seq_id, residue in sorted(chains[sel.auth_chain].residues.items()):
+            if start <= seq_id <= end:
+                units.add((sel.auth_chain, seq_id), sel.group, residue)
+    for key in sorted(eligible_ligands):
+        units.add(key, candidates[key].group, candidates[key].residue.residue)
+    atoms = np.asarray(units.atoms, dtype=float)
+    owner = np.asarray(units.owner)
+    reps = np.asarray(units.reps, dtype=float)
+    groups = np.asarray([g if g is not None else "" for g in units.groups])
 
-    # interface: residues with atoms within the cutoff of an atom of another group
-    interface = np.zeros(len(keys), dtype=bool)
+    # interface: units with atoms within the cutoff of an atom of another group
+    interface = np.zeros(len(units.keys), dtype=bool)
     atom_group = groups[owner]
-    for group in np.unique(groups):
+    for group in set(groups) - {""}:
         inside = atom_group == group
-        hits = cKDTree(atoms[inside]).query_ball_point(atoms[~inside], r=cfg.interface_cutoff)
-        interface[owner[~inside][[bool(h) for h in hits]]] = True
+        others = ~inside & (atom_group != "")
+        hits = cKDTree(atoms[inside]).query_ball_point(atoms[others], r=cfg.interface_cutoff)
+        interface[owner[others][[bool(h) for h in hits]]] = True
     if not interface.any():
-        raise NoInterface("no residues in contact between the groups")
+        raise NoInterface("no units in contact between the groups")
 
-    # rank residues by distance to the interface, then to its centre
+    # rank units by distance to the interface, then to its centre
     d_interface, _ = cKDTree(reps[interface]).query(reps)
     d_centre = np.linalg.norm(reps - reps[interface].mean(axis=0), axis=1)
     order = np.lexsort((d_centre, d_interface))
 
-    def expanded(chosen: dict[int, set[int]]) -> dict[int, set[int]]:
-        """Transition zones, repeated until every selectable bond partner is in."""
-        chosen = {sid: set(pos) for sid, pos in chosen.items()}
+    selection_by_id = {id(sel): sel for sel in selections}
+
+    def keys_of(poly: dict[int, set[int]], ligs: set[LigandKey]) -> set[Key]:
+        out: set[Key] = set(ligs)
+        for sid, positions in poly.items():
+            chain = selection_by_id[sid].auth_chain
+            out.update((chain, p) for p in positions)
+        return out
+
+    def expanded(
+        poly: dict[int, set[int]], ligs: set[LigandKey]
+    ) -> tuple[dict[int, set[int]], set[LigandKey]]:
+        """Transition zones and bond partners, repeated until nothing is missing."""
+        poly = {sid: set(p) for sid, p in poly.items()}
+        ligs = set(ligs)
         while True:
             region = {
-                sid: expand(pos, *ranges[sid], cfg.max_gap_fill, cfg.min_fragment_length)
-                for sid, pos in chosen.items()
+                sid: expand(p, *ranges[sid], cfg.max_gap_fill, cfg.min_fragment_length)
+                for sid, p in poly.items()
             }
-            missing = [end for end in unpaired(region) if end[0] is not None]
+            present = keys_of(region, ligs)
+            missing = {
+                req
+                for key in present
+                for req in requires.get(key, ())
+                if req not in present and eligible(req)
+            }
             if not missing:
-                return region
-            for sid, position in missing:
-                chosen.setdefault(sid, set()).add(position)
+                return region, ligs
+            for req in missing:
+                if is_polymer(req):
+                    poly.setdefault(selection_of(req), set()).add(req[1])
+                else:
+                    ligs.add(req)
 
-    chosen: dict[int, set[int]] = {}
-    crop: dict[int, set[int]] = {}
+    def tokens(region: dict[int, set[int]], ligs: set[LigandKey]) -> int:
+        return sum(cost(k) for k in keys_of(region, ligs))
+
+    chosen_poly: dict[int, set[int]] = {}
+    chosen_ligs: set[LigandKey] = set()
+    crop_poly: dict[int, set[int]] = {}
+    crop_ligs: set[LigandKey] = set()
+    in_crop_keys: set[Key] = set()
+    misfits = 0
     for idx in order:
-        key = keys[idx]
-        sid = id(sel_of[key])
-        trial = {s: set(p) for s, p in chosen.items()}
-        trial.setdefault(sid, set()).add(key[1])
-        trial_crop = expanded(trial)
-        if sum(len(p) for p in trial_crop.values()) > cfg.crop_size:
-            break
-        chosen, crop = trial, trial_crop
+        key = units.keys[idx]
+        if key in in_crop_keys:
+            continue
+        trial_poly = {s: set(p) for s, p in chosen_poly.items()}
+        trial_ligs = set(chosen_ligs)
+        if is_polymer(key):
+            trial_poly.setdefault(selection_of(key), set()).add(key[1])
+        else:
+            trial_ligs.add(key)
+        region, ligs = expanded(trial_poly, trial_ligs)
+        if tokens(region, ligs) > cfg.crop_size:
+            misfits += 1
+            if misfits >= MAX_MISFITS:
+                break
+            continue
+        misfits = 0
+        # the accepted crop is the starting point of the next step, so residues
+        # added by expansion stay in even if the fragment later grows on its own
+        chosen_poly, chosen_ligs = region, ligs
+        crop_poly, crop_ligs = region, ligs
+        in_crop_keys = keys_of(region, ligs)
 
-    # shell for minimisation: resolved residues near the crop
-    in_crop = np.array([key[1] in crop.get(id(sel_of[key]), ()) for key in keys])
-    near = np.zeros(len(keys), dtype=bool)
+    # shell for minimisation: units near the crop, with their bond partners
+    in_crop = np.array([k in in_crop_keys for k in units.keys])
+    near = np.zeros(len(units.keys), dtype=bool)
     crop_atoms = atoms[in_crop[owner]]
     if len(crop_atoms):
         hits = cKDTree(crop_atoms).query_ball_point(atoms, r=cfg.shell_cutoff)
-        for atom_idx, h in enumerate(hits):
-            if h:
-                near[owner[atom_idx]] = True
-    shell: dict[int, set[int]] = {}
-    for idx in np.flatnonzero(near & ~in_crop):
-        key = keys[idx]
-        shell.setdefault(id(sel_of[key]), set()).add(key[1])
-    # bond partners of shell residues join the shell
-    region = {sid: crop.get(sid, set()) | shell.get(sid, set()) for sid in ranges}
-    for sid, position in unpaired(region):
-        if sid is not None:
-            shell.setdefault(sid, set()).add(position)
+        near[owner[[bool(h) for h in hits]]] = True
+    shell_keys = {units.keys[i] for i in np.flatnonzero(near & ~in_crop)}
+    resolved = set(units.keys)
+    queue = list(shell_keys)
+    while queue:
+        for req in requires.get(queue.pop(), ()):
+            if req in resolved and req not in in_crop_keys and req not in shell_keys:
+                shell_keys.add(req)
+                queue.append(req)
 
     out_chains = []
     for sel in selections:
-        positions = crop.get(id(sel), set())
+        positions = crop_poly.get(id(sel), set())
         if not positions:
             continue
         chain = chains[sel.auth_chain]
+        shell_positions = {
+            k[1] for k in shell_keys if is_polymer(k) and selection_of(k) == id(sel)
+        }
         out_chains.append(
             CropChain(
                 auth_chain=sel.auth_chain,
@@ -279,15 +385,37 @@ def crop_interface(
                 seq_start=ranges[id(sel)][0],
                 seq_end=ranges[id(sel)][1],
                 segments=runs(positions),
-                shell_segments=runs(shell.get(id(sel), set())),
+                shell_segments=runs(shell_positions),
             )
         )
+    out_ligands = []
+    for key in sorted(k for k in in_crop_keys | shell_keys if not is_polymer(k)):
+        lg = candidates[key]
+        out_ligands.append(
+            CropLigand(
+                label_asym=key[1],
+                seq_id=key[2],
+                auth_chain=lg.residue.auth_chain,
+                name=lg.residue.name,
+                group=lg.group,
+                role=lg.role,
+                n_heavy=lg.residue.n_heavy,
+                shell=key in shell_keys,
+            )
+        )
+    cut = {
+        (key, req)
+        for key in in_crop_keys
+        for req in requires.get(key, ())
+        if req not in in_crop_keys
+    }
     return Crop(
-        n_tokens=sum(len(p) for p in crop.values()),
+        n_tokens=tokens(crop_poly, crop_ligs),
         n_resolved=int(in_crop.sum()),
         n_interface=int(interface.sum()),
         n_interface_in_crop=int((interface & in_crop).sum()),
         n_fragments=sum(len(c.segments) for c in out_chains),
         chains=out_chains,
-        n_cut_bonds=len(unpaired(crop)),
+        ligands=out_ligands,
+        n_cut_bonds=len(cut),
     )

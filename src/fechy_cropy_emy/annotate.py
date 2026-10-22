@@ -6,16 +6,23 @@ For every SAbDab2 instance of an entry:
   of chain-sharing constructs (scFv ``N1``/``N2``) map to a domain of chain
   ``N``. The variable domain and CDRs are found by matching the SAbDab2 VH/VL
   and CDR sequences, with ANARCII as fallback.
-* antigen chains are kept if they are protein, have enough resolved residues
-  and are bound through the CDRs: at least ``min_cdr_residues`` (default 1) of
-  the antibody residues contacting the chain lie in CDRs, and they make up at
-  least ``min_cdr_fraction`` (default 0.25) of them. The fraction drops
-  framework binders (protein A: 1 of 16) and is kept low because very large
-  interfaces (e.g. 1BGX, a Fab in the DNA cleft of Taq polymerase) also bury
-  much framework. A single CDR contact suffices so that neighbouring chains of
+* antigen chains (protein or DNA/RNA, matching the SAbDab2 antigen types) are
+  kept if they have enough resolved residues and are bound through the CDRs:
+  at least ``min_cdr_residues`` (default 1) of the antibody residues
+  contacting the chain lie in CDRs, and they make up at least
+  ``min_cdr_fraction`` (default 0.25) of them. The fraction drops framework
+  binders (protein A: 1 of 16) and is kept low because very large interfaces
+  (e.g. 1BGX, a Fab in the DNA cleft of Taq polymerase) also bury much
+  framework. A single CDR contact suffices so that neighbouring chains of
   multi-chain antigens that touch only the edge of the epitope (e.g. the
   second VEGF chain in 1CZ8) stay in. This admits antigen chains that are
   antibodies themselves (anti-idiotypes) when the binding is CDR-mediated.
+* ligand antigens (haptens, free glycans, nucleotides) are found by contact,
+  because SAbDab2's ids for them are unreliable: free ligand groups (not
+  covalently attached, not ions, no crystallization aids in X-ray structures)
+  that pass the same CDR rule, if SAbDab2 lists a ligand type for the copy.
+  Ligands attached to a chain (glycans) belong to that chain; the crop stage
+  handles them.
 
 The copy with the largest, most complete interface is kept:
 score = (paratope + epitope residues) * resolved fraction of the variable domains.
@@ -35,7 +42,12 @@ from fechy_cropy_emy.fetch import cif_path
 from fechy_cropy_emy.manifest import DONE, FAILED, SKIPPED, AntibodyInstance, Entry, Manifest
 from fechy_cropy_emy.numbering import Numberer
 from fechy_cropy_emy.structure import (
+    CRYSTALLIZATION_AIDS,
+    LigandGroup,
+    LigandResidue,
     PolymerChain,
+    ligand_groups,
+    ligand_residues,
     nonpolymer_asym_ids,
     polymer_chains,
     read_structure,
@@ -46,6 +58,10 @@ log = logging.getLogger(__name__)
 STAGE = "annotate"
 HEAVY, LIGHT, ANTIGEN = "heavy", "light", "antigen"
 CHAIN_TYPES = {HEAVY: ("H",), LIGHT: ("K", "L")}
+# SAbDab2 antigen types that admit protein, nucleic-acid and ligand antigens
+PROTEIN_TYPES = {"PROTEIN", "PEPTIDE"}
+NUCLEIC_ACID_TYPES = {"DNA", "RNA", "NUCLEOTIDE"}
+LIGAND_TYPES = {"HAPTEN", "SUGAR", "NUCLEOTIDE"}
 
 
 class Rejected(Exception):
@@ -76,6 +92,17 @@ class ChainAnnotation:
 
 
 @dataclass
+class LigandAnnotation:
+    """A free (not covalently attached) ligand group bound by the antibody."""
+
+    role: str  # antigen
+    residues: list[list[str]]  # [label_asym, seq_id, name] per residue
+    n_heavy: int
+    cdr_contacts: int
+    cdr_fraction: float
+
+
+@dataclass
 class Annotation:
     pdb_id: str
     release_date: str | None
@@ -84,6 +111,7 @@ class Annotation:
     antibody_type: str
     score: float
     chains: list[ChainAnnotation]
+    ligands: list[LigandAnnotation] = field(default_factory=list)
     # antigen chains of the chosen copy that were dropped, with the reason
     dropped_antigens: dict[str, str] = field(default_factory=dict)
     # reasons why other copies were rejected
@@ -96,6 +124,7 @@ class Annotation:
     def from_dict(cls, data: dict) -> Annotation:
         data = dict(data)
         data["chains"] = [ChainAnnotation(**c) for c in data["chains"]]
+        data["ligands"] = [LigandAnnotation(**x) for x in data.get("ligands", [])]
         return cls(**data)
 
 
@@ -186,12 +215,12 @@ def _antibody_chain(
 
 def _contacts(
     antibody: list[ChainAnnotation],
-    antigen: PolymerChain,
+    ag_coords,
+    ag_owner: list,
     chains: dict[str, PolymerChain],
     cutoff: float,
-) -> set[tuple[tuple[str, int], int]]:
-    """Pairs ((antibody chain, label_seq), antigen label_seq) within `cutoff`."""
-    ag_coords, ag_owner = antigen.heavy_atoms()
+) -> set[tuple[tuple[str, int], object]]:
+    """Pairs ((antibody chain, label_seq), antigen owner) of atoms within `cutoff`."""
     if len(ag_owner) == 0:
         return set()
     tree = cKDTree(ag_coords)
@@ -204,6 +233,43 @@ def _contacts(
             for j in hits:
                 pairs.add(((ab.auth_chain, owner[i]), ag_owner[j]))
     return pairs
+
+
+def _ligand_atoms(group: LigandGroup, ligands: dict) -> tuple[list, list]:
+    coords, owner = [], []
+    for key in group.residues:
+        for atom in ligands[key].residue:
+            if not atom.is_hydrogen():
+                coords.append((atom.pos.x, atom.pos.y, atom.pos.z))
+                owner.append(key)
+    return coords, owner
+
+
+def _cdr_check(
+    pairs: set, cdr_residues: set[tuple[str, int]], cfg: AnnotateConfig
+) -> tuple[int, float, str | None]:
+    """CDR contacts, CDR fraction and the reason to drop the partner (None: keep)."""
+    if not pairs:
+        return 0, 0.0, "no contact"
+    contacting = {ab_res for ab_res, _ in pairs}
+    cdr_contacts = len(contacting & cdr_residues)
+    cdr_fraction = cdr_contacts / len(contacting)
+    counts = f"{cdr_contacts} of {len(contacting)} contacting antibody residues in CDRs"
+    if cdr_contacts < cfg.min_cdr_residues:
+        return cdr_contacts, cdr_fraction, f"too few CDR contacts ({counts})"
+    if cdr_fraction < cfg.min_cdr_fraction:
+        return cdr_contacts, cdr_fraction, f"interface not CDR-mediated ({counts})"
+    return cdr_contacts, cdr_fraction, None
+
+
+def _type_mismatch(chain: PolymerChain, antigen_types: set[str]) -> str | None:
+    if chain.is_protein:
+        return None if antigen_types & PROTEIN_TYPES else "protein, SAbDab2 lists no protein"
+    if chain.is_nucleic_acid:
+        if antigen_types & NUCLEIC_ACID_TYPES:
+            return None
+        return "nucleic acid, SAbDab2 lists no DNA/RNA"
+    return f"unsupported polymer type {chain.polymer_type.name}"
 
 
 def _cdr_residues(antibody: list[ChainAnnotation]) -> set[tuple[str, int]]:
@@ -234,8 +300,16 @@ def annotate_instance(
     nonpolymers: set[str],
     cfg: AnnotateConfig,
     numberer: Numberer | None = None,
-) -> tuple[list[ChainAnnotation], dict[str, str], float]:
-    """Annotated chains, dropped antigen chains (with reason) and the copy score."""
+    ligands: dict[tuple, LigandResidue] | None = None,
+    groups: list[LigandGroup] = (),
+) -> tuple[list[ChainAnnotation], list[LigandAnnotation], dict[str, str], float]:
+    """Annotated chains and ligand antigens, dropped antigens (with reason), copy score.
+
+    Polymer antigen chains come from SAbDab2 and must match its antigen types.
+    Free ligand groups (`groups` without attachment, not ions) are antigens if
+    SAbDab2 lists a ligand type for the copy and they pass the CDR rule; their
+    SAbDab2 ids are unreliable, so they are found by contact instead.
+    """
     antibody = []
     for role, sabdab_chain, v_seq, prefix in (
         (HEAVY, instance.heavy_chain, instance.vh_seq, "H"),
@@ -249,10 +323,12 @@ def annotate_instance(
     if not antibody:
         raise Rejected("no antibody chain")
 
+    antigen_types = set(instance.antigen_types)
     own_chains = {ab.auth_chain for ab in antibody}
     cdr_residues = _cdr_residues(antibody)
     paratope: dict[str, set[int]] = {ab.auth_chain: set() for ab in antibody}
     antigens: list[ChainAnnotation] = []
+    ligand_antigens: list[LigandAnnotation] = []
     dropped: dict[str, str] = {}
     for chain_id in instance.antigen_chains:
         chain = chains.get(chain_id)
@@ -262,8 +338,9 @@ def annotate_instance(
                 "non-polymer" if chain_id in nonpolymers else "not found (non-protein ligand?)"
             )
             continue
-        if not chain.is_protein:
-            dropped[chain_id] = "not a protein"
+        mismatch = _type_mismatch(chain, antigen_types)
+        if mismatch:
+            dropped[chain_id] = mismatch
             continue
         if chain_id in own_chains:
             dropped[chain_id] = "part of the antibody"
@@ -271,21 +348,13 @@ def annotate_instance(
         if len(chain.residues) < cfg.min_antigen_residues:
             dropped[chain_id] = f"only {len(chain.residues)} resolved residues"
             continue
-        pairs = _contacts(antibody, chain, chains, cfg.contact_cutoff)
-        if not pairs:
-            dropped[chain_id] = "no contact"
+        coords, owner = chain.heavy_atoms()
+        pairs = _contacts(antibody, coords, owner, chains, cfg.contact_cutoff)
+        cdr_contacts, cdr_fraction, reason = _cdr_check(pairs, cdr_residues, cfg)
+        if reason:
+            dropped[chain_id] = reason
             continue
-        contacting = {ab_res for ab_res, _ in pairs}
-        cdr_contacts = len(contacting & cdr_residues)
-        cdr_fraction = cdr_contacts / len(contacting)
-        counts = f"{cdr_contacts} of {len(contacting)} contacting antibody residues in CDRs"
-        if cdr_contacts < cfg.min_cdr_residues:
-            dropped[chain_id] = f"too few CDR contacts ({counts})"
-            continue
-        if cdr_fraction < cfg.min_cdr_fraction:
-            dropped[chain_id] = f"interface not CDR-mediated ({counts})"
-            continue
-        for ab_chain, seq_id in contacting:
+        for ab_chain, seq_id in {ab_res for ab_res, _ in pairs}:
             paratope[ab_chain].add(seq_id)
         antigens.append(
             ChainAnnotation(
@@ -303,17 +372,45 @@ def annotate_instance(
                 is_antibody=chain_id in entry.antibody_chains,
             )
         )
-    if not antigens:
+
+    if ligands and antigen_types & LIGAND_TYPES:
+        for group in groups:
+            if group.attached_to or all(ligands[k].is_ion for k in group.residues):
+                continue
+            coords, owner = _ligand_atoms(group, ligands)
+            pairs = _contacts(antibody, coords, owner, chains, cfg.contact_cutoff)
+            if not pairs:
+                continue
+            cdr_contacts, cdr_fraction, reason = _cdr_check(pairs, cdr_residues, cfg)
+            if reason:
+                first = group.residues[0]
+                dropped[f"{ligands[first].name} {first[1]}:{first[2]}"] = reason
+                continue
+            for ab_chain, seq_id in {ab_res for ab_res, _ in pairs}:
+                paratope[ab_chain].add(seq_id)
+            ligand_antigens.append(
+                LigandAnnotation(
+                    role=ANTIGEN,
+                    residues=[[k[1], k[2], ligands[k].name] for k in group.residues],
+                    n_heavy=len(coords),
+                    cdr_contacts=cdr_contacts,
+                    cdr_fraction=round(cdr_fraction, 3),
+                )
+            )
+
+    if not antigens and not ligand_antigens:
         reasons = ", ".join(f"{k}: {v}" for k, v in dropped.items())
-        raise Rejected(f"no usable antigen chain ({reasons})")
+        raise Rejected(f"no usable antigen ({reasons})")
 
     for ab in antibody:
         ab.interface = sorted(
             s for s in paratope[ab.auth_chain] if ab.seq_start <= s <= ab.seq_end
         )
-    n_interface = sum(len(c.interface) for c in antibody + antigens)
+    n_interface = sum(len(c.interface) for c in antibody + antigens) + sum(
+        len(x.residues) for x in ligand_antigens
+    )
     score = n_interface * _fv_completeness(antibody, chains)
-    return antibody + antigens, dropped, score
+    return antibody + antigens, ligand_antigens, dropped, score
 
 
 def annotate_entry(
@@ -322,13 +419,16 @@ def annotate_entry(
     st = read_structure(path)
     chains = polymer_chains(st)
     nonpolymers = nonpolymer_asym_ids(st)
+    # OpenFold3 removes crystallization aids from X-ray structures only
+    ligands = ligand_residues(st, CRYSTALLIZATION_AIDS if entry.method == "XRAY" else frozenset())
+    groups = ligand_groups(st, ligands)
 
     best: Annotation | None = None
     rejected: dict[str, str] = {}
     for instance in entry.instances:
         try:
-            annotated, dropped, score = annotate_instance(
-                instance, entry, chains, nonpolymers, cfg, numberer
+            annotated, ligand_antigens, dropped, score = annotate_instance(
+                instance, entry, chains, nonpolymers, cfg, numberer, ligands, groups
             )
         except Rejected as exc:
             rejected[instance.instance_id] = str(exc)
@@ -344,6 +444,7 @@ def annotate_entry(
                 antibody_type=instance.antibody_type,
                 score=round(score, 2),
                 chains=annotated,
+                ligands=ligand_antigens,
                 dropped_antigens=dropped,
             )
         else:
@@ -365,7 +466,8 @@ def _get_numberer() -> Numberer:
     if _numberer is None:
         from fechy_cropy_emy.numbering import AnarciiNumberer
 
-        _numberer = AnarciiNumberer()
+        # one thread per worker; several workers with all threads each stall
+        _numberer = AnarciiNumberer(ncpu=1)
     return _numberer
 
 
