@@ -10,7 +10,7 @@ from fechy_cropy_emy.cropping import (
     expand,
     runs,
 )
-from fechy_cropy_emy.structure import polymer_chains, read_structure
+from fechy_cropy_emy.structure import disulfide_bonds, polymer_chains, read_structure
 
 VFB = FIXTURES / "1vfb_updated.cif.gz"
 
@@ -18,6 +18,11 @@ VFB = FIXTURES / "1vfb_updated.cif.gz"
 @pytest.fixture(scope="module")
 def chains():
     return polymer_chains(read_structure(VFB))
+
+
+@pytest.fixture(scope="module")
+def bonds():
+    return disulfide_bonds(read_structure(VFB))
 
 
 def _antibody_vs_antigen():
@@ -122,3 +127,41 @@ def test_errors(chains):
 def test_roundtrip(chains):
     crop = crop_interface(chains, _antibody_vs_antigen(), CropConfig())
     assert Crop.from_dict(crop.to_dict()) == crop
+
+
+def _cut(crop: Crop, bonds, shell: bool = False) -> list:
+    def inside(key):
+        chain, seq_id = key
+        region = _positions(crop, chain)
+        if shell:
+            region |= _positions(crop, chain, shell=True)
+        return seq_id in region
+
+    return [(a, b) for a, b in bonds if inside(a) != inside(b)]
+
+
+def test_disulfides_are_not_cut(chains, bonds):
+    sizes = range(20, 352, 12)
+    selections = _antibody_vs_antigen()
+    without = [crop_interface(chains, selections, CropConfig(crop_size=n)) for n in sizes]
+    # without the bonds some crops cut a disulfide ...
+    assert any(_cut(crop, bonds) for crop in without)
+    for n in sizes:
+        crop = crop_interface(chains, _antibody_vs_antigen(), CropConfig(crop_size=n), bonds)
+        # ... with them neither the crop nor crop + shell does, within budget
+        assert crop.n_tokens <= n
+        assert not _cut(crop, bonds)
+        assert not _cut(crop, bonds, shell=True)
+        assert crop.n_cut_bonds == 0
+
+
+def test_partner_outside_the_selection_is_counted(chains, bonds):
+    # lysozyme Cys6-Cys127: residue 127 lies outside the selected range
+    selections = [
+        ChainSelection("B", "antibody"),
+        ChainSelection("A", "antibody"),
+        ChainSelection("C", "antigen", seq_end=120),
+    ]
+    crop = crop_interface(chains, selections, CropConfig(crop_size=1000), bonds)
+    assert 6 in _positions(crop, "C") and 127 not in _positions(crop, "C")
+    assert crop.n_cut_bonds == 1

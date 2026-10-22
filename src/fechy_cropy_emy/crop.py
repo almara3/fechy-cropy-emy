@@ -3,6 +3,7 @@
 The antibody chains (heavy/light, or their variable-domain segments for
 chain-sharing constructs) form one group, the kept antigen chains the other;
 the generic interface crop in :mod:`fechy_cropy_emy.cropping` does the rest.
+Disulfide bonds from the mmCIF connections are kept whole.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from fechy_cropy_emy.config import Config, CropConfig
 from fechy_cropy_emy.cropping import ChainSelection, NoInterface, crop_interface
 from fechy_cropy_emy.fetch import cif_path
 from fechy_cropy_emy.manifest import DONE, FAILED, SKIPPED, Manifest
-from fechy_cropy_emy.structure import polymer_chains, read_structure
+from fechy_cropy_emy.structure import disulfide_bonds, polymer_chains, read_structure
 
 log = logging.getLogger(__name__)
 
@@ -40,8 +41,13 @@ def selections(annotation: Annotation) -> list[ChainSelection]:
 
 def _work(annotation: dict, path: Path, cfg: CropConfig) -> tuple[str, dict | str]:
     try:
-        chains = polymer_chains(read_structure(path))
-        crop = crop_interface(chains, selections(Annotation.from_dict(annotation)), cfg)
+        st = read_structure(path)
+        crop = crop_interface(
+            polymer_chains(st),
+            selections(Annotation.from_dict(annotation)),
+            cfg,
+            bonds=disulfide_bonds(st),
+        )
         return DONE, crop.to_dict()
     except NoInterface as exc:
         return SKIPPED, str(exc)

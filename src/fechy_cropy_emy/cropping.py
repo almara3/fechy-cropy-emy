@@ -16,6 +16,12 @@ atoms within ``interface_cutoff``. The crop
    plus shell is the region that is energy-minimised; only the crop is used
    for training.
 
+Bonds between residues that are not sequence neighbours (disulfides) are never
+cut: when one partner enters the crop (or the shell) the other one is added
+too, with its own transition zone, and a residue whose partner does not fit
+the budget is not added. Partners outside the selected chains cannot be added;
+such bonds are counted in ``n_cut_bonds``.
+
 Residues are identified by (auth chain id, label_seq_id); one residue = one token.
 """
 
@@ -65,6 +71,8 @@ class Crop:
     n_interface_in_crop: int
     n_fragments: int
     chains: list[CropChain]
+    # bonds with one partner in the crop and the other outside the selections
+    n_cut_bonds: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -127,8 +135,12 @@ def _representative(residue) -> np.ndarray:
 
 
 def crop_interface(
-    chains: dict[str, PolymerChain], selections: list[ChainSelection], cfg: CropConfig
+    chains: dict[str, PolymerChain],
+    selections: list[ChainSelection],
+    cfg: CropConfig,
+    bonds: list[tuple[ResidueKey, ResidueKey]] = (),
 ) -> Crop:
+    """Crop the interface between the groups; `bonds` (e.g. disulfides) are kept whole."""
     ranges = {}
     for sel in selections:
         chain = chains[sel.auth_chain]
@@ -136,6 +148,32 @@ def crop_interface(
         ranges[id(sel)] = (sel.seq_start, end)
     if len({sel.group for sel in selections}) < 2:
         raise ValueError("cropping an interface needs at least two groups")
+
+    def selection_of(key: ResidueKey) -> int | None:
+        for sel in selections:
+            start, end = ranges[id(sel)]
+            if sel.auth_chain == key[0] and start <= key[1] <= end:
+                return id(sel)
+        return None
+
+    # bonds as (selection, position) pairs; None where a partner is not selectable
+    bond_ends = [
+        ((selection_of(a), a[1]), (selection_of(b), b[1]))
+        for a, b in bonds
+        if selection_of(a) is not None or selection_of(b) is not None
+    ]
+
+    def contains(region: dict[int, set[int]], end: tuple[int | None, int]) -> bool:
+        return end[0] is not None and end[1] in region.get(end[0], ())
+
+    def unpaired(region: dict[int, set[int]]) -> list[tuple[int | None, int]]:
+        """Bond partners missing from `region` although the other end is in it."""
+        return [
+            y
+            for a, b in bond_ends
+            for x, y in ((a, b), (b, a))
+            if contains(region, x) and not contains(region, y)
+        ]
 
     # resolved residues and their heavy atoms
     keys: list[ResidueKey] = []
@@ -181,10 +219,18 @@ def crop_interface(
     order = np.lexsort((d_centre, d_interface))
 
     def expanded(chosen: dict[int, set[int]]) -> dict[int, set[int]]:
-        return {
-            sid: expand(pos, *ranges[sid], cfg.max_gap_fill, cfg.min_fragment_length)
-            for sid, pos in chosen.items()
-        }
+        """Transition zones, repeated until every selectable bond partner is in."""
+        chosen = {sid: set(pos) for sid, pos in chosen.items()}
+        while True:
+            region = {
+                sid: expand(pos, *ranges[sid], cfg.max_gap_fill, cfg.min_fragment_length)
+                for sid, pos in chosen.items()
+            }
+            missing = [end for end in unpaired(region) if end[0] is not None]
+            if not missing:
+                return region
+            for sid, position in missing:
+                chosen.setdefault(sid, set()).add(position)
 
     chosen: dict[int, set[int]] = {}
     crop: dict[int, set[int]] = {}
@@ -211,6 +257,11 @@ def crop_interface(
     for idx in np.flatnonzero(near & ~in_crop):
         key = keys[idx]
         shell.setdefault(id(sel_of[key]), set()).add(key[1])
+    # bond partners of shell residues join the shell
+    region = {sid: crop.get(sid, set()) | shell.get(sid, set()) for sid in ranges}
+    for sid, position in unpaired(region):
+        if sid is not None:
+            shell.setdefault(sid, set()).add(position)
 
     out_chains = []
     for sel in selections:
@@ -238,4 +289,5 @@ def crop_interface(
         n_interface_in_crop=int((interface & in_crop).sum()),
         n_fragments=sum(len(c.segments) for c in out_chains),
         chains=out_chains,
+        n_cut_bonds=len(unpaired(crop)),
     )

@@ -88,3 +88,17 @@ def nonpolymer_asym_ids(st: gemmi.Structure) -> set[str]:
         for residue in chain
         if residue.entity_type != gemmi.EntityType.Polymer
     }
+
+
+def disulfide_bonds(st: gemmi.Structure) -> list[tuple[tuple[str, int], tuple[str, int]]]:
+    """Disulfides between polymer residues as ((auth chain, label_seq_id), ...) pairs."""
+    bonds = []
+    for conn in st.connections:
+        if conn.type != gemmi.ConnectionType.Disulf:
+            continue
+        ends = [st[0].find_cra(partner) for partner in (conn.partner1, conn.partner2)]
+        if any(cra.residue is None or cra.residue.label_seq is None for cra in ends):
+            continue
+        a, b = ((cra.chain.name, cra.residue.label_seq) for cra in ends)
+        bonds.append((a, b))
+    return bonds

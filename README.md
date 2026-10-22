@@ -73,6 +73,12 @@ the antibody chains in one group and the antigen chains in the other.
 4. Resolved residues within 10 Å of the crop form the shell that is
    minimised together with the crop (stage 5) but not used for training.
 
+The crop only cuts peptide bonds between residues, never inside a residue.
+Disulfide bonds are kept whole: when one cysteine enters the crop or the shell
+its partner is added too (with its own transition zone); a residue whose
+partner does not fit the budget is not added. Partners on chains outside the
+complex cannot be added and are counted as `n_cut_bonds`.
+
 PDB release dates come from the PDBe search index (stage 1); they are needed
 to split the data against the OpenFold3 training cutoff (2025-06-30 for the
 default `openbind-2025-06-30-174k` parameters).

@@ -1,5 +1,6 @@
 from conftest import FIXTURES
 from fechy_cropy_emy.structure import (
+    disulfide_bonds,
     nonpolymer_asym_ids,
     one_letter,
     polymer_chains,
@@ -35,3 +36,10 @@ def test_heavy_atoms_respect_range_and_skip_hydrogens():
 def test_waters_are_not_polymer_chains():
     st = read_structure(VFB)
     assert nonpolymer_asym_ids(st) == {"D", "E", "F"}
+
+
+def test_disulfide_bonds_of_1vfb():
+    bonds = disulfide_bonds(read_structure(VFB))
+    assert (("A", 23), ("A", 88)) in bonds  # light chain V domain
+    assert (("B", 22), ("B", 95)) in bonds  # heavy chain V domain
+    assert len([b for b in bonds if b[0][0] == "C"]) == 4  # lysozyme
