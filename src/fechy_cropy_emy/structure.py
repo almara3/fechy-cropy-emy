@@ -199,6 +199,13 @@ def _connections(st: gemmi.Structure, kind: gemmi.ConnectionType) -> list[tuple]
     return pairs
 
 
+def bond_records(st: gemmi.Structure) -> list[tuple]:
+    """Residue pairs of the bonds recorded in the mmCIF: covalent links, disulfides
+    and metal coordination (struct_conn covale, disulf, metalc)."""
+    kinds = (gemmi.ConnectionType.Covale, gemmi.ConnectionType.Disulf, gemmi.ConnectionType.MetalC)
+    return [pair for kind in kinds for pair in _connections(st, kind)]
+
+
 def _first_conformer_atoms(st: gemmi.Structure):
     """(residue key, atom) of heavy atoms, first conformer only."""
     for chain in st[0]:

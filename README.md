@@ -28,6 +28,7 @@ stopped.
 | 1 query | `fce query [--refresh]` | antibody–antigen entries from the SAbDab2 summary |
 | 2 fetch | `fce fetch [--retry-failed]` | `<work_dir>/cif/<xy>/<id>_updated.cif.gz` |
 | 3 annotate | `fce annotate [--retry-failed]` | resolved antibody/antigen chains, CDRs, interface, one copy per entry |
+| 3 clean (`pdb`) | `fce clean [--retry-failed]` | instead of annotate: the chains and ligands OpenFold3 keeps |
 | 4 crop | `fce crop [--retry-failed]` | interface crop (default 256 tokens) + minimisation shell |
 | 5 minimise | `fce minimise [--retry-failed]` | `<work_dir>/minimised/<id>.cif.gz`: crop + shell with minimised coordinates |
 | 6 export | `fce export [--retry-failed]` | training data in the format of `export.target`, e.g. OpenFold3 0.5.0 |
@@ -43,7 +44,7 @@ Other commands: `fce status`, `fce show-config`.
 - `antibody` (default): antibody–antigen interfaces from SAbDab2, described
   below.
 - `pdb`: entries sampled from the whole PDB by sequence cluster (in progress:
-  only stage 1 so far).
+  stages 1–3 so far).
 
 ### Selection of the `pdb` dataset (stage 1)
 
@@ -61,6 +62,25 @@ can be merged.
 
 With the defaults (October 2026): 10,893 entries, 4,749 for training from
 5,000 clusters and 6,144 for evaluation from 9,245 clusters, 3,568 of them new.
+
+### Cleaning of the `pdb` dataset (stage 3)
+
+There is no annotation: every chain OpenFold3 can model may be cropped. The
+export runs OpenFold3's cleanup (AF3 SI 2.5.4) on the full structure, so this
+stage applies the same filters in the same order and crops never hold
+anything the export drops: waters, hydrogens and crystallization aids (X-ray);
+polymers with ≤ 3 resolved residues; all-UNK polymers; clashing chains (> 30 %
+of the heavy atoms within 1.7 Å of another chain; the chain with the higher
+fraction goes, ties to the larger `label_asym_id`); protein chains with
+consecutive Cα atoms > 10 Å apart. Removing a polymer removes its attached
+glycans. As in OpenFold3, bonded pairs (covalent, disulfide and metal
+coordination records) are no clashes and alternate locations are read by
+highest occupancy. Only protein, DNA and RNA polymers are kept.
+
+On 60 random entries of the default selection (0.07 s per entry), 6 lost a
+chain: 3 short peptides or nucleic acids, one two cryo-EM chains with Cα
+gaps of 17 and 61 Å, and two an ion each (an alternative Mn on the site of a Mg,
+a Zn 1.6 Å from a Cys SG without a coordination record).
 
 ### Selection (stage 1)
 

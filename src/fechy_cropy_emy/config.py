@@ -90,6 +90,21 @@ class AnnotateConfig:
 
 
 @dataclass
+class CleanConfig:
+    """Chain filters of the `pdb` dataset, as in OpenFold3's cleanup (AF3 SI 2.5.4)."""
+
+    # polymers with fewer resolved residues are removed (OpenFold3: up to 3)
+    min_polymer_residues: int = 4
+    # a chain with more than `clash_fraction` of its heavy atoms within
+    # `clash_distance` (Angstrom) of another chain clashes with it
+    clash_distance: float = 1.7
+    clash_fraction: float = 0.3
+    # protein chains with consecutive resolved C-alpha atoms further apart are removed
+    max_ca_distance: float = 10.0
+    workers: int = 4
+
+
+@dataclass
 class CropConfig:
     # token budget of a crop (one token per residue, unresolved ones included)
     crop_size: int = 256
@@ -192,6 +207,7 @@ class Config:
     pdb_query: PdbQueryConfig = field(default_factory=PdbQueryConfig)
     fetch: FetchConfig = field(default_factory=FetchConfig)
     annotate: AnnotateConfig = field(default_factory=AnnotateConfig)
+    clean: CleanConfig = field(default_factory=CleanConfig)
     crop: CropConfig = field(default_factory=CropConfig)
     minimise: MinimiseConfig = field(default_factory=MinimiseConfig)
     export: ExportConfig = field(default_factory=ExportConfig)

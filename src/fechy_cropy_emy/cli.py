@@ -9,7 +9,7 @@ from typing import Optional
 import typer
 import yaml
 
-from fechy_cropy_emy import annotate, crop, export, fetch, minimise, pdb_query, query, split
+from fechy_cropy_emy import annotate, clean, crop, export, fetch, minimise, pdb_query, query, split
 from fechy_cropy_emy.config import Config, load_config
 from fechy_cropy_emy.http import make_client
 from fechy_cropy_emy.manifest import Manifest
@@ -79,9 +79,25 @@ def annotate_cmd(
     """Stage 3: resolve antibody/antigen chains and pick one copy per entry."""
     cfg = _setup(config, work_dir)
     if cfg.dataset != "antibody":
-        raise typer.BadParameter(f"annotate is not implemented for dataset {cfg.dataset!r}")
+        raise typer.BadParameter(f"dataset {cfg.dataset!r} uses `fce clean` instead of annotate")
     with _manifest(cfg) as manifest:
         counts = annotate.run(cfg, manifest, retry_failed=retry_failed, limit=limit)
+    typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()))
+
+
+@app.command("clean")
+def clean_cmd(
+    config: Optional[Path] = ConfigOpt,
+    work_dir: Optional[Path] = WorkDirOpt,
+    retry_failed: bool = typer.Option(False, help="Retry entries that failed before."),
+    limit: Optional[int] = typer.Option(None, help="Clean at most this many entries."),
+) -> None:
+    """Stage 3 (pdb dataset): keep the chains and ligands OpenFold3 keeps."""
+    cfg = _setup(config, work_dir)
+    if cfg.dataset != "pdb":
+        raise typer.BadParameter(f"dataset {cfg.dataset!r} uses `fce annotate` instead of clean")
+    with _manifest(cfg) as manifest:
+        counts = clean.run(cfg, manifest, retry_failed=retry_failed, limit=limit)
     typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()))
 
 
