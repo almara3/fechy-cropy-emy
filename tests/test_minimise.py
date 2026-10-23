@@ -180,3 +180,17 @@ def test_clash_count():
     for atom in residue:
         atom.pos = atom.pos + shift
     assert minimise.count_clashes(st, crop_keys, disulfide_bonds(st)) > 0
+
+
+def test_filled_gaps_reduce_caps(cfg):
+    entry, path, result = _crop(cfg, "1vfb", CropConfig(crop_size=60, max_gap_fill=0))
+    st = read_structure(path)
+    st.remove_alternative_conformations()
+
+    def caps(max_filled_gap):
+        region, _ = minimise._region(st, result, entry.method, max_filled_gap)
+        n_caps = sum((f.ace is not None) + (f.nme is not None) for f in region.fragments)
+        return len(region.fragments), n_caps
+
+    (frag_none, caps_none), (frag_some, caps_some) = caps(0), caps(30)
+    assert frag_some < frag_none and caps_some < caps_none

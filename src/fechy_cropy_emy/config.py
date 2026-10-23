@@ -66,7 +66,8 @@ class CropConfig:
     # heavy-atom distance defining interface residues (Angstrom)
     interface_cutoff: float = 5.0
     # transition zone: fill sequence gaps up to this length between crop residues
-    max_gap_fill: int = 8
+    # (8 -> 16 cut the mean number of fragments per crop from 7.5 to 5.8)
+    max_gap_fill: int = 16
     # shorter fragments are extended to this length
     min_fragment_length: int = 3
     # token cost assumed for an unresolved modified residue (OpenFold3 tokenises
@@ -99,6 +100,10 @@ class MinimiseConfig:
     # convergence tolerance (kJ/mol/nm, OpenMM default) and iteration limit (0: none)
     tolerance: float = 10.0
     max_iterations: int = 5000
+    # resolved gaps up to this length between region fragments join the region
+    # (as shell), avoiding two caps; costs only atoms (30: caps per entry 15 -> 5
+    # for 17 % more atoms on the dev set)
+    max_filled_gap: int = 30
     # non-bonded and GB cutoff (Angstrom)
     nonbonded_cutoff: float = 16.0
     # OpenFF force field for the non-bonded terms of frozen ligands, NAGL charge model

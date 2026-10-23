@@ -8,7 +8,8 @@
   cuts and at unresolved stretches get neutral caps (ACE before the first
   residue, NME after the last); the cap atoms take the coordinates of the
   neighbouring residue (C, O, CA / N, CA) where it is resolved and ideal
-  geometry otherwise. True chain termini stay charged. Nucleic-acid fragments
+  geometry otherwise. True chain termini stay charged. Resolved gaps of up to
+  ``max_filled_gap`` residues between fragments are added to the region. Nucleic-acid fragments
   lose the 5' phosphate at their start (5'-terminal templates). MSE becomes
   MET, as in OpenFold3. PDBFixer adds missing side-chain atoms and hydrogens.
 * Force field: Amber14 (ff14SB, OL15/OL3, ion parameters) for the polymer and
@@ -69,8 +70,6 @@ log = logging.getLogger(__name__)
 STAGE = "minimise"
 KCAL_A2_TO_KJ_NM2 = 418.4
 PHOSPHATE_ATOMS = {"P", "OP1", "OP2", "OP3"}
-# resolved gaps up to this length between region residues are added to the region
-MAX_FILLED_GAP = 2
 # ions with Amber14 parameters (amber14/tip3p.xml)
 ION_TEMPLATES = {"BA", "BR", "CA", "CD", "CL", "CO", "CU", "FE", "HG", "IOD", "K", "LI", "MG",
                  "MN", "NA", "NI", "SR", "ZN"}  # fmt: skip
@@ -272,7 +271,9 @@ class _Region:
     links: list[tuple]  # covalently linked (frozen key, partner key) pairs
 
 
-def _region(st: gemmi.Structure, crop: Crop, method: str) -> tuple[_Region, dict]:
+def _region(
+    st: gemmi.Structure, crop: Crop, method: str, max_filled_gap: int = 30
+) -> tuple[_Region, dict]:
     chains = polymer_chains(st)
     ligands = ligand_residues(st, CRYSTALLIZATION_AIDS if method == "XRAY" else frozenset())
     positions: dict[str, set[int]] = defaultdict(set)
@@ -292,14 +293,14 @@ def _region(st: gemmi.Structure, crop: Crop, method: str) -> tuple[_Region, dict
             if not lig.shell:
                 crop_keys.add(key)
 
-    # gaps of up to MAX_FILLED_GAP resolved residues join the region, otherwise
-    # the caps on both sides would overlap or crowd each other
+    # resolved gaps of up to `max_filled_gap` residues join the region: no caps
+    # (which would overlap for a single missing residue) and real surroundings
     for auth, pos in positions.items():
         chain = chains[auth]
         ordered = sorted(p for p in pos if p in chain.residues)
         for a, b in zip(ordered, ordered[1:]):
             gap = range(a + 1, b)
-            if 0 < len(gap) <= MAX_FILLED_GAP and all(p in chain.residues for p in gap):
+            if 0 < len(gap) <= max_filled_gap and all(p in chain.residues for p in gap):
                 pos.update(gap)
 
     region_xyz = [
@@ -442,7 +443,7 @@ def minimise_entry(
     st = read_structure(path)
     st.remove_alternative_conformations()
     st.remove_hydrogens()
-    region, chains = _region(st, crop, method)
+    region, chains = _region(st, crop, method, cfg.max_filled_gap)
 
     text, frag_chain = _polymer_cif(region)
     fixer = PDBFixer(pdbxfile=io.StringIO(text))

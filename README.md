@@ -91,7 +91,7 @@ chain's group, the remaining free ligands and ions are context.
    interface larger than the budget is cut down to its central part.
 3. Units are added in that order while the expanded crop fits the budget
    (`crop_size`, default 256 tokens). Expansion builds the transition zone:
-   sequence gaps of ≤ 8 residues between crop residues are filled, including
+   sequence gaps of ≤ 16 residues between crop residues are filled, including
    unresolved residues (masked tokens), and fragments shorter than 3 residues
    are extended.
 4. Units within 10 Å of the crop form the shell that is minimised together
@@ -123,8 +123,9 @@ ion parameters; GB/OBC2 implicit solvent). Only the crop is used for training.
   the real coordinates of the neighbouring residue (C, O, CA / N, CA) where it
   is resolved; next to unresolved residues they are built with ideal geometry
   (the orientation farthest from other atoms) and left unrestrained. True chain
-  termini stay charged. Gaps of up to 2 resolved residues between fragments are
-  added to the region so that caps do not collide. Cut nucleic-acid fragments
+  termini stay charged. Gaps of up to 30 resolved residues between fragments
+  are added to the region (as shell): fewer caps and real surroundings, at the
+  cost of only atoms, not tokens. Cut nucleic-acid fragments
   lose their 5' phosphate (5'-terminal templates).
 - **Ligands, glycan sugars, ions and modified residues are frozen** but
   interact with the protein through their full non-bonded terms: ions with
