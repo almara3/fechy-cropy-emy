@@ -13,6 +13,7 @@ closed-shell molecule.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 import gemmi
@@ -49,7 +50,8 @@ def fetch_components(
             errors[name] = str(exc)
             log.warning("CCD %s: %s", name, exc)
             continue
-        tmp = path.with_suffix(".part")
+        # unique temporary name: several worker processes may fetch the same file
+        tmp = path.with_suffix(f".{os.getpid()}.part")
         tmp.write_text(response.text)
         tmp.replace(path)
     return errors

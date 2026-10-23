@@ -6,7 +6,9 @@ antigens the other; the generic interface crop in
 :mod:`fechy_cropy_emy.cropping` does the rest. Other ligands are included as
 in OpenFold3 (no waters, no crystallization aids in X-ray structures):
 ligands covalently attached to a chain of the complex (glycans) belong to that
-chain's group, free ones are context. Disulfide bonds are kept whole.
+chain's group, free ones are context. Disulfide bonds are kept whole. Token
+costs follow OpenFold3 (:mod:`fechy_cropy_emy.tokenisation`), using CCD
+definitions downloaded to `<work_dir>/ccd/`.
 """
 
 from __future__ import annotations
@@ -17,7 +19,8 @@ from pathlib import Path
 
 from fechy_cropy_emy.annotate import ANTIGEN, Annotation
 from fechy_cropy_emy.annotate import STAGE as ANNOTATE
-from fechy_cropy_emy.config import Config, CropConfig
+from fechy_cropy_emy.ccd import component_path, fetch_components
+from fechy_cropy_emy.config import Config, CropConfig, HttpConfig
 from fechy_cropy_emy.cropping import (
     ChainSelection,
     Crop,
@@ -26,6 +29,7 @@ from fechy_cropy_emy.cropping import (
     crop_interface,
 )
 from fechy_cropy_emy.fetch import cif_path
+from fechy_cropy_emy.http import make_client
 from fechy_cropy_emy.manifest import DONE, FAILED, SKIPPED, Manifest
 from fechy_cropy_emy.structure import (
     CRYSTALLIZATION_AIDS,
@@ -37,6 +41,7 @@ from fechy_cropy_emy.structure import (
     polymer_chains,
     read_structure,
 )
+from fechy_cropy_emy.tokenisation import atomizing_links, required_components, unit_tokens
 
 log = logging.getLogger(__name__)
 
@@ -99,25 +104,52 @@ def ligand_selections(
     return out
 
 
-def crop_entry(annotation: Annotation, path: Path, method: str, cfg: CropConfig) -> Crop:
+def crop_entry(
+    annotation: Annotation,
+    path: Path,
+    method: str,
+    cfg: CropConfig,
+    ccd_dir: Path | None = None,
+    http: HttpConfig | None = None,
+) -> Crop:
+    """Crop one entry; with `ccd_dir` token costs follow the CCD (OpenFold3 rules).
+
+    Missing CCD definitions are downloaded into `ccd_dir` if `http` is given.
+    """
     st = read_structure(path)
     # OpenFold3 removes crystallization aids from X-ray structures only
     ligands = ligand_residues(st, CRYSTALLIZATION_AIDS if method == "XRAY" else frozenset())
+    chains = polymer_chains(st)
+    groups = ligand_groups(st, ligands)
+    tokens = None
+    if ccd_dir is not None:
+        links = atomizing_links(st, groups)
+        if http is not None:
+            names = required_components(chains, ligands, links)
+            missing = {n for n in names if not component_path(ccd_dir, n).exists()}
+            if missing:
+                with make_client(http) as client:
+                    fetch_components(client, http, missing, ccd_dir)
+        tokens = unit_tokens(chains, ligands, groups, links, ccd_dir)
     chain_selections = selections(annotation)
     return crop_interface(
-        polymer_chains(st),
+        chains,
         chain_selections,
         cfg,
         bonds=disulfide_bonds(st),
-        ligands=ligand_selections(
-            annotation, chain_selections, ligands, ligand_groups(st, ligands)
-        ),
+        ligands=ligand_selections(annotation, chain_selections, ligands, groups),
+        unit_tokens=tokens,
     )
 
 
-def _work(annotation: dict, path: Path, method: str, cfg: CropConfig) -> tuple[str, dict | str]:
+def _work(
+    annotation: dict, path: Path, method: str, cfg: Config
+) -> tuple[str, dict | str]:
     try:
-        return DONE, crop_entry(Annotation.from_dict(annotation), path, method, cfg).to_dict()
+        crop = crop_entry(
+            Annotation.from_dict(annotation), path, method, cfg.crop, cfg.ccd_dir, cfg.http
+        )
+        return DONE, crop.to_dict()
     except NoInterface as exc:
         return SKIPPED, str(exc)
     except Exception as exc:  # noqa: BLE001 - recorded per entry, the run continues
@@ -137,7 +169,7 @@ def run(
                 manifest.get_result(pdb_id, ANNOTATE),
                 cif_path(cfg.cif_dir, pdb_id),
                 manifest.get_entry(pdb_id).method,
-                cfg.crop,
+                cfg,
             ): pdb_id
             for pdb_id in pdb_ids
         }

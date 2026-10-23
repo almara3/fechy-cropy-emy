@@ -115,6 +115,18 @@ class MinimiseConfig:
 
 
 @dataclass
+class ExportConfig:
+    # output format; each target is an exporter with its own optional dependencies
+    # (see fechy_cropy_emy.export.TARGETS), e.g. "openfold3==0.5.0"
+    target: str = "openfold3==0.5.0"
+    # Chemical Component Dictionary (components.cif from wwPDB), needed by the
+    # openfold3 targets to add unresolved atoms and build reference molecules
+    ccd_path: str = ""
+    # each worker loads the CCD once (the full CCD takes a few GB of memory)
+    workers: int = 2
+
+
+@dataclass
 class HttpConfig:
     timeout: float = 60.0
     retries: int = 3
@@ -130,6 +142,7 @@ class Config:
     annotate: AnnotateConfig = field(default_factory=AnnotateConfig)
     crop: CropConfig = field(default_factory=CropConfig)
     minimise: MinimiseConfig = field(default_factory=MinimiseConfig)
+    export: ExportConfig = field(default_factory=ExportConfig)
 
     @property
     def manifest_path(self) -> Path:
@@ -150,6 +163,11 @@ class Config:
     @property
     def minimised_dir(self) -> Path:
         return self.work_dir / "minimised"
+
+    @property
+    def export_dir(self) -> Path:
+        """Output of the export stage, one folder per target ("openfold3-0.5.0")."""
+        return self.work_dir / "export" / self.export.target.replace("==", "-")
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

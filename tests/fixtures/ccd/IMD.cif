@@ -1,0 +1,260 @@
+data_IMD
+#
+_chem_comp.id IMD
+_chem_comp.name IMIDAZOLE
+_chem_comp.type NON-POLYMER
+_chem_comp.pdbx_type HETAIN
+_chem_comp.formula 'C3 H5 N2'
+_chem_comp.mon_nstd_parent_comp_id ?
+_chem_comp.pdbx_synonyms ?
+_chem_comp.pdbx_formal_charge 1
+_chem_comp.pdbx_initial_date 1999-07-08
+_chem_comp.pdbx_modified_date 2024-09-27
+_chem_comp.pdbx_ambiguous_flag N
+_chem_comp.pdbx_release_status REL
+_chem_comp.pdbx_replaced_by ?
+_chem_comp.pdbx_replaces ?
+_chem_comp.formula_weight 69.085
+_chem_comp.one_letter_code ?
+_chem_comp.three_letter_code IMD
+_chem_comp.pdbx_model_coordinates_details ?
+_chem_comp.pdbx_model_coordinates_missing_flag N
+_chem_comp.pdbx_ideal_coordinates_details ?
+_chem_comp.pdbx_ideal_coordinates_missing_flag N
+_chem_comp.pdbx_model_coordinates_db_code 1MUN
+_chem_comp.pdbx_subcomponent_list ?
+_chem_comp.pdbx_processing_site RCSB
+_chem_comp.pdbx_pcm Y
+#
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.alt_atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.charge
+_chem_comp_atom.pdbx_align
+_chem_comp_atom.pdbx_aromatic_flag
+_chem_comp_atom.pdbx_leaving_atom_flag
+_chem_comp_atom.pdbx_stereo_config
+_chem_comp_atom.pdbx_backbone_atom_flag
+_chem_comp_atom.pdbx_n_terminal_atom_flag
+_chem_comp_atom.pdbx_c_terminal_atom_flag
+_chem_comp_atom.model_Cartn_x
+_chem_comp_atom.model_Cartn_y
+_chem_comp_atom.model_Cartn_z
+_chem_comp_atom.pdbx_model_Cartn_x_ideal
+_chem_comp_atom.pdbx_model_Cartn_y_ideal
+_chem_comp_atom.pdbx_model_Cartn_z_ideal
+_chem_comp_atom.pdbx_component_atom_id
+_chem_comp_atom.pdbx_component_comp_id
+_chem_comp_atom.pdbx_ordinal
+IMD N1 N1 N 0 1 Y N N N N N -13.567 -13.484 -0.342 1.076 -0.341 -0.002 N1 IMD 1
+IMD C2 C2 C 0 1 Y N N N N N -14.402 -12.521 -0.720 0.000 -1.111 0.003 C2 IMD 2
+IMD N3 N3 N 1 1 Y N N N N N -15.083 -12.140 0.372 -1.076 -0.341 -0.002 N3 IMD 3
+IMD C4 C4 C 0 1 Y N N N N N -14.662 -12.804 1.475 -0.674 0.947 0.001 C4 IMD 4
+IMD C5 C5 C 0 1 Y N N N N N -13.709 -13.664 1.031 0.674 0.947 0.001 C5 IMD 5
+IMD HN1 HN1 H 0 1 N N N N N N -12.943 -13.983 -0.976 1.996 -0.649 -0.002 HN1 IMD 6
+IMD H2 H2 H 0 1 N N N N N N -14.508 -12.116 -1.740 0.000 -2.191 0.002 H2 IMD 7
+IMD HN3 HN3 H 0 1 N N N N N N -15.823 -11.438 0.364 -1.996 -0.649 -0.002 HN3 IMD 8
+IMD H4 H4 H 0 1 N N N N N N -15.018 -12.672 2.510 -1.314 1.817 0.002 H4 IMD 9
+IMD H5 H5 H 0 1 N N N N N N -13.154 -14.375 1.666 1.314 1.817 0.002 H5 IMD 10
+#
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.value_order
+_chem_comp_bond.pdbx_aromatic_flag
+_chem_comp_bond.pdbx_stereo_config
+_chem_comp_bond.pdbx_ordinal
+IMD N1 C2 SING Y N 1
+IMD N1 C5 SING Y N 2
+IMD N1 HN1 SING N N 3
+IMD C2 N3 DOUB Y N 4
+IMD C2 H2 SING N N 5
+IMD N3 C4 SING Y N 6
+IMD N3 HN3 SING N N 7
+IMD C4 C5 DOUB Y N 8
+IMD C4 H4 SING N N 9
+IMD C5 H5 SING N N 10
+#
+loop_
+_pdbx_chem_comp_descriptor.comp_id
+_pdbx_chem_comp_descriptor.type
+_pdbx_chem_comp_descriptor.program
+_pdbx_chem_comp_descriptor.program_version
+_pdbx_chem_comp_descriptor.descriptor
+IMD SMILES ACDLabs 10.04 'c1c[nH+]cn1'
+IMD SMILES_CANONICAL CACTVS 3.341 '[nH]1cc[nH+]c1'
+IMD SMILES CACTVS 3.341 '[nH]1cc[nH+]c1'
+IMD SMILES_CANONICAL 'OpenEye OEToolkits' 1.5.0 'c1c[nH+]c[nH]1'
+IMD SMILES 'OpenEye OEToolkits' 1.5.0 'c1c[nH+]c[nH]1'
+IMD InChI InChI 1.03 'InChI=1S/C3H4N2/c1-2-5-3-4-1/h1-3H,(H,4,5)/p+1'
+IMD InChIKey InChI 1.03 RAXXELZNTBOGNW-UHFFFAOYSA-O
+#
+loop_
+_pdbx_chem_comp_identifier.comp_id
+_pdbx_chem_comp_identifier.type
+_pdbx_chem_comp_identifier.program
+_pdbx_chem_comp_identifier.program_version
+_pdbx_chem_comp_identifier.identifier
+IMD 'SYSTEMATIC NAME' ACDLabs 10.04 1H-imidazol-3-ium
+IMD 'SYSTEMATIC NAME' 'OpenEye OEToolkits' 1.5.0 3H-imidazol-1-ium
+#
+loop_
+_pdbx_chem_comp_audit.comp_id
+_pdbx_chem_comp_audit.action_type
+_pdbx_chem_comp_audit.date
+_pdbx_chem_comp_audit.processing_site
+IMD 'Create component' 1999-07-08 RCSB
+IMD 'Modify descriptor' 2011-06-04 RCSB
+IMD 'Modify PCM' 2024-09-27 PDBE
+#
+_pdbx_chem_comp_pcm.pcm_id 1
+_pdbx_chem_comp_pcm.comp_id IMD
+_pdbx_chem_comp_pcm.modified_residue_id TPQ
+_pdbx_chem_comp_pcm.type None
+_pdbx_chem_comp_pcm.category 'Covalent chemical modification'
+_pdbx_chem_comp_pcm.position 'Amino-acid side chain'
+_pdbx_chem_comp_pcm.polypeptide_position 'Any position'
+_pdbx_chem_comp_pcm.comp_id_linking_atom N1
+_pdbx_chem_comp_pcm.modified_residue_id_linking_atom C5
+_pdbx_chem_comp_pcm.uniprot_specific_ptm_accession ?
+_pdbx_chem_comp_pcm.uniprot_generic_ptm_accession ?
+#
+loop_
+_software.name
+_software.version
+_software.description
+rdkit 2025.03.3 'Core functionality.'
+pdbeccdutils 1.0.0 'Wrapper to provide 2D templates and molecular fragments.'
+#
+loop_
+_pdbe_chem_comp_atom_depiction.comp_id
+_pdbe_chem_comp_atom_depiction.atom_id
+_pdbe_chem_comp_atom_depiction.element
+_pdbe_chem_comp_atom_depiction.model_Cartn_x
+_pdbe_chem_comp_atom_depiction.model_Cartn_y
+_pdbe_chem_comp_atom_depiction.pdbx_ordinal
+IMD N1 N 0.859 -0.944 1
+IMD C2 C -0.632 -1.108 2
+IMD N3 N -1.250 0.259 3
+IMD C4 C -0.140 1.268 4
+IMD C5 C 1.163 0.525 5
+#
+loop_
+_pdbe_chem_comp_bond_depiction.comp_id
+_pdbe_chem_comp_bond_depiction.atom_id_1
+_pdbe_chem_comp_bond_depiction.atom_id_2
+_pdbe_chem_comp_bond_depiction.value_order
+_pdbe_chem_comp_bond_depiction.bond_dir
+_pdbe_chem_comp_bond_depiction.pdbx_ordinal
+IMD N1 C2 SINGLE NONE 1
+IMD N1 C5 SINGLE NONE 2
+IMD C2 N3 DOUBLE NONE 3
+IMD N3 C4 SINGLE NONE 4
+IMD C4 C5 DOUBLE NONE 5
+#
+loop_
+_pdbe_chem_comp_substructure.comp_id
+_pdbe_chem_comp_substructure.substructure_name
+_pdbe_chem_comp_substructure.id
+_pdbe_chem_comp_substructure.substructure_type
+_pdbe_chem_comp_substructure.substructure_smiles
+_pdbe_chem_comp_substructure.substructure_inchis
+_pdbe_chem_comp_substructure.substructure_inchikeys
+IMD MurckoScaffold S1 scaffold 'c1c[nH+]c[nH]1' InChI=1S/C3H4N2/c1-2-5-3-4-1/h1-3H,(H,4,5)/p+1 RAXXELZNTBOGNW-UHFFFAOYSA-O
+IMD imidazole F1 fragment 'c1c[nH]cn1' InChI=1S/C3H4N2/c1-2-5-3-4-1/h1-3H,(H,4,5) RAXXELZNTBOGNW-UHFFFAOYSA-N
+#
+loop_
+_pdbe_chem_comp_substructure_mapping.comp_id
+_pdbe_chem_comp_substructure_mapping.atom_id
+_pdbe_chem_comp_substructure_mapping.substructure_id
+_pdbe_chem_comp_substructure_mapping.substructure_ordinal
+IMD N1 S1 1
+IMD C2 S1 1
+IMD N3 S1 1
+IMD C4 S1 1
+IMD C5 S1 1
+IMD C4 F1 1
+IMD C5 F1 1
+IMD N1 F1 1
+IMD C2 F1 1
+IMD N3 F1 1
+#
+_pdbe_chem_comp_rdkit_properties.comp_id IMD
+_pdbe_chem_comp_rdkit_properties.exactmw 69.045
+_pdbe_chem_comp_rdkit_properties.amw 69.087
+_pdbe_chem_comp_rdkit_properties.lipinskiHBA 2
+_pdbe_chem_comp_rdkit_properties.lipinskiHBD 2
+_pdbe_chem_comp_rdkit_properties.NumRotatableBonds 0
+_pdbe_chem_comp_rdkit_properties.NumHBD 1
+_pdbe_chem_comp_rdkit_properties.NumHBA 0
+_pdbe_chem_comp_rdkit_properties.NumHeavyAtoms 5
+_pdbe_chem_comp_rdkit_properties.NumAtoms 10
+_pdbe_chem_comp_rdkit_properties.NumHeteroatoms 2
+_pdbe_chem_comp_rdkit_properties.NumAmideBonds 0
+_pdbe_chem_comp_rdkit_properties.FractionCSP3 0
+_pdbe_chem_comp_rdkit_properties.NumRings 1
+_pdbe_chem_comp_rdkit_properties.NumAromaticRings 1
+_pdbe_chem_comp_rdkit_properties.NumAliphaticRings 0
+_pdbe_chem_comp_rdkit_properties.NumSaturatedRings 0
+_pdbe_chem_comp_rdkit_properties.NumHeterocycles 1
+_pdbe_chem_comp_rdkit_properties.NumAromaticHeterocycles 1
+_pdbe_chem_comp_rdkit_properties.NumSaturatedHeterocycles 0
+_pdbe_chem_comp_rdkit_properties.NumAliphaticHeterocycles 0
+_pdbe_chem_comp_rdkit_properties.NumSpiroAtoms 0
+_pdbe_chem_comp_rdkit_properties.NumBridgeheadAtoms 0
+_pdbe_chem_comp_rdkit_properties.NumAtomStereoCenters 0
+_pdbe_chem_comp_rdkit_properties.NumUnspecifiedAtomStereoCenters 0
+_pdbe_chem_comp_rdkit_properties.labuteASA 37.001
+_pdbe_chem_comp_rdkit_properties.tpsa 29.930
+_pdbe_chem_comp_rdkit_properties.CrippenClogP -0.171
+_pdbe_chem_comp_rdkit_properties.CrippenMR 17.348
+_pdbe_chem_comp_rdkit_properties.chi0v 2.394
+_pdbe_chem_comp_rdkit_properties.chi1v 1.144
+_pdbe_chem_comp_rdkit_properties.chi2v 0.262
+_pdbe_chem_comp_rdkit_properties.chi3v 0.262
+_pdbe_chem_comp_rdkit_properties.chi4v 0.125
+_pdbe_chem_comp_rdkit_properties.chi0n 7.394
+_pdbe_chem_comp_rdkit_properties.chi1n 3.539
+_pdbe_chem_comp_rdkit_properties.chi2n 0.262
+_pdbe_chem_comp_rdkit_properties.chi3n 0.262
+_pdbe_chem_comp_rdkit_properties.chi4n 0.125
+_pdbe_chem_comp_rdkit_properties.hallKierAlpha -0.790
+_pdbe_chem_comp_rdkit_properties.kappa1 0.511
+_pdbe_chem_comp_rdkit_properties.kappa2 0.885
+_pdbe_chem_comp_rdkit_properties.kappa3 0.265
+_pdbe_chem_comp_rdkit_properties.Phi 0.090
+#
+loop_
+_pdbe_chem_comp_external_mappings.comp_id
+_pdbe_chem_comp_external_mappings.source
+_pdbe_chem_comp_external_mappings.resource
+_pdbe_chem_comp_external_mappings.resource_id
+IMD UniChem ChEBI CHEBI:50059
+IMD UniChem SureChEMBL 1559708
+IMD UniChem PubChem 21983501
+IMD UniChem PubChem 4434133
+IMD UniChem PubChem 444234
+IMD UniChem CCDC BIFQOZ
+#
+loop_
+_pdbe_chem_comp_rdkit_conformer.comp_id
+_pdbe_chem_comp_rdkit_conformer.atom_id
+_pdbe_chem_comp_rdkit_conformer.Cartn_x_rdkit
+_pdbe_chem_comp_rdkit_conformer.Cartn_y_rdkit
+_pdbe_chem_comp_rdkit_conformer.Cartn_z_rdkit
+_pdbe_chem_comp_rdkit_conformer.rdkit_method
+_pdbe_chem_comp_rdkit_conformer.rdkit_ordinal
+IMD N1 0.362 1.148 -0.104 ETKDGv3 1
+IMD C2 1.142 -0.039 -0.042 ETKDGv3 2
+IMD N3 0.410 -1.097 0.069 ETKDGv3 3
+IMD C4 -0.943 -0.654 0.088 ETKDGv3 4
+IMD C5 -0.972 0.665 -0.014 ETKDGv3 5
+IMD HN1 0.689 2.135 -0.193 ETKDGv3 6
+IMD H2 2.223 -0.060 -0.083 ETKDGv3 7
+IMD HN3 0.753 -2.081 0.132 ETKDGv3 8
+IMD H4 -1.806 -1.301 0.173 ETKDGv3 9
+IMD H5 -1.859 1.284 -0.027 ETKDGv3 10
+#

@@ -47,3 +47,8 @@ minimise:
   charge_model: openff-gnn-am1bcc-1.0.0.pt
   platform: ""             # fastest available; CUDA, OpenCL or CPU
   workers: 2
+
+export:
+  target: openfold3==0.5.0   # needs: pip install -e ".[openfold3-0.5]"
+  ccd_path: /path/to/components.cif   # wwPDB CCD, e.g. files.wwpdb.org/pub/pdb/data/monomers/
+  workers: 2

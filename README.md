@@ -9,7 +9,13 @@ a 16 GB GPU, and **e**nergy-**m**inimise the crop.
 ```bash
 mamba env create -f environment.yml   # creates env "fce", installs the package in editable mode
 mamba activate fce
+pip install -e ".[openfold3-0.5]"     # only for the export target openfold3==0.5.0
 ```
+
+Export targets are optional dependencies: install the extra of the target set
+in `export.target`. `openfold3-0.5` pins `openfold3==0.5.0` together with
+`biotite<2` (openfold3 0.5.0 does not pin biotite, but its mmCIF parser relies
+on biotite 1.x defaults).
 
 ## Pipeline
 
@@ -24,7 +30,7 @@ stopped.
 | 3 annotate | `fce annotate [--retry-failed]` | resolved antibody/antigen chains, CDRs, interface, one copy per entry |
 | 4 crop | `fce crop [--retry-failed]` | interface crop (default 256 tokens) + minimisation shell |
 | 5 minimise | `fce minimise [--retry-failed]` | `<work_dir>/minimised/<id>.cif.gz`: crop + shell with minimised coordinates |
-| 6 export | *todo* | OpenFold3 training inputs |
+| 6 export | `fce export [--retry-failed]` | training data in the format of `export.target`, e.g. OpenFold3 0.5.0 |
 | 7 split | *todo* | deduplicated, clustered train/val split |
 
 Other commands: `fce status`, `fce show-config`.
@@ -99,7 +105,8 @@ chain's group, the remaining free ligands and ions are context.
 
 Tokens are counted as in OpenFold3: one per standard amino acid or
 nucleotide, one per heavy atom for ligands, glycan sugars and modified
-residues (MSE counts as MET, which OpenFold3 converts it to).
+residues (MSE counts as MET, which OpenFold3 converts it to); see the export
+section for the exact rules.
 
 The crop only cuts peptide/phosphodiester bonds between polymer residues,
 never inside a residue. Other bonds are kept whole:
@@ -157,6 +164,40 @@ added by PDBFixer). Metrics per entry: energies, crop RMSD, largest shift,
 clashes before and after, restraint mode used, parametrised and steric-only
 frozen units. OpenMM uses the fastest platform
 (CUDA on a GPU machine); on a 12-core CPU an entry takes about 15 s.
+
+### Export (stage 6)
+
+The output format is chosen with `export.target`; each target is an exporter
+in `fechy_cropy_emy/exporters/` with its own optional dependencies. All of them
+start from a copy of the deposited mmCIF in which the minimised coordinates
+replace the deposited ones (first conformation only, a release date record
+added, assembly records removed so the asymmetric unit is used).
+
+**`openfold3==0.5.0`** writes OpenFold3's preprocessed training data, laid
+out like the output of its `preprocess_pdb_of3.py`:
+
+```
+<work_dir>/export/openfold3-0.5.0/
+  structure_files/<id>/<id>.npz   cropped structure (biotite atom array)
+  reference_mols/<CCD>.sdf        reference molecules
+  metadata.json                   structure_data + reference_molecule_data
+```
+
+OpenFold3's own preprocessing runs unchanged on the full structure (cleanup,
+unresolved residues and atoms from the CCD, reference molecules); the result
+is then cut down to the crop. It cannot read a cropped mmCIF directly: it
+refills every gap in the residue numbering from the entity sequence. Cutting
+afterwards keeps the deposited residue numbers, so gaps between crop fragments
+of one chain stay visible to the model. Needs `export.ccd_path` pointing to
+`components.cif` from wwPDB. Train with OpenFold3's token cropping disabled
+(`crop.token_crop.enabled: false`) or a budget of at least `crop_size`.
+
+Token counts of the crop stage follow OpenFold3's tokenisation exactly
+(`fechy_cropy_emy/tokenisation.py`, checked against OpenFold3 on all fixtures):
+standard residues are one token; modified residues, ligands and standard
+residues with an extra covalent bond to a ligand or to the next residue (e.g.
+a glycosylated Asn whose glycan is in the crop) count their heavy atoms,
+including the unresolved ones OpenFold3 adds from the CCD.
 
 PDB release dates come from the PDBe search index (stage 1); they are needed
 to split the data against the OpenFold3 training cutoff (2025-06-30 for the

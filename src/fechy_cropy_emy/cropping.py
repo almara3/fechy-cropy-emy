@@ -20,8 +20,10 @@ groups with heavy atoms within ``interface_cutoff``. The crop
    is the region that is energy-minimised; only the crop is used for training.
 
 Tokens follow OpenFold3: one per standard residue, one per heavy atom for
-modified residues and ligands. The crop only cuts peptide/phosphodiester bonds
-between polymer residues. Other bonds are kept whole: disulfide partners are
+modified residues and ligands; the exact rules are in :mod:`tokenisation`.
+
+The crop only cuts peptide/phosphodiester bonds between polymer residues.
+Other bonds are kept whole: disulfide partners are
 added together, a ligand residue only enters with the residue it hangs on (so
 glycans are trimmed from their tips) and a free ligand group enters whole.
 Disulfide partners outside the selected chains cannot be added; such bonds are
@@ -45,6 +47,7 @@ from fechy_cropy_emy.structure import (
     ResidueKey,
     heavy_atom_coords,
 )
+from fechy_cropy_emy.tokenisation import TokenTable
 
 Key = ResidueKey | LigandKey
 # consecutive units that do not fit the budget before the crop is finished
@@ -200,8 +203,15 @@ def crop_interface(
     cfg: CropConfig,
     bonds: list[tuple[ResidueKey, ResidueKey]] = (),
     ligands: list[LigandSelection] = (),
+    unit_tokens: TokenTable | None = None,
 ) -> Crop:
-    """Crop the interface between the groups; `bonds` (e.g. disulfides) are kept whole."""
+    """Crop the interface between the groups; `bonds` (e.g. disulfides) are kept whole.
+
+    `unit_tokens` overrides the token cost of units (see :mod:`tokenisation`);
+    otherwise standard residues cost one token, everything else its observed
+    heavy atoms.
+    """
+    unit_tokens = unit_tokens or TokenTable()
     ranges: dict[int, tuple[int, int]] = {}
     for sel in selections:
         chain = chains[sel.auth_chain]
@@ -244,7 +254,10 @@ def crop_interface(
     def eligible(key: Key) -> bool:
         return selection_of(key) is not None if is_polymer(key) else key in eligible_ligands
 
-    def cost(key: Key) -> int:
+    def cost(key: Key, present: set) -> int:
+        override = unit_tokens.cost(key, present)
+        if override is not None:
+            return override
         if not is_polymer(key):
             return candidates[key].residue.n_heavy
         chain = chains[key[0]]
@@ -319,7 +332,8 @@ def crop_interface(
                     ligs.add(req)
 
     def tokens(region: dict[int, set[int]], ligs: set[LigandKey]) -> int:
-        return sum(cost(k) for k in keys_of(region, ligs))
+        present = keys_of(region, ligs)
+        return sum(cost(k, present) for k in present)
 
     chosen_poly: dict[int, set[int]] = {}
     chosen_ligs: set[LigandKey] = set()

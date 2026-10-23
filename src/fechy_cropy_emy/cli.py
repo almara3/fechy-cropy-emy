@@ -9,7 +9,7 @@ from typing import Optional
 import typer
 import yaml
 
-from fechy_cropy_emy import annotate, crop, fetch, minimise, query
+from fechy_cropy_emy import annotate, crop, export, fetch, minimise, query
 from fechy_cropy_emy.config import Config, load_config
 from fechy_cropy_emy.http import make_client
 from fechy_cropy_emy.manifest import Manifest
@@ -95,6 +95,20 @@ def minimise_cmd(
     with Manifest(cfg.manifest_path) as manifest, make_client(cfg.http) as client:
         counts = minimise.run(cfg, manifest, client, retry_failed=retry_failed, limit=limit)
     typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()))
+
+
+@app.command("export")
+def export_cmd(
+    config: Optional[Path] = ConfigOpt,
+    work_dir: Optional[Path] = WorkDirOpt,
+    retry_failed: bool = typer.Option(False, help="Retry entries that failed before."),
+    limit: Optional[int] = typer.Option(None, help="Export at most this many entries."),
+) -> None:
+    """Stage 6: write the minimised crops in the format of `export.target`."""
+    cfg = _setup(config, work_dir)
+    with Manifest(cfg.manifest_path) as manifest:
+        counts = export.run(cfg, manifest, retry_failed=retry_failed, limit=limit)
+    typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()) + f" -> {cfg.export_dir}")
 
 
 @app.command("status")
