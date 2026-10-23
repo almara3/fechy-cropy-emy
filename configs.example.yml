@@ -32,7 +32,11 @@ crop:
   workers: 4
 
 minimise:
-  restraint_crop: 2.5      # kcal/mol/A^2
+  restraint_mode: bfactor  # or fixed
+  bfactor_scale: 2.0
+  restraint_min: 0.5       # kcal/mol/A^2
+  restraint_max: 10.0
+  restraint_crop: 2.5      # fixed mode and fallback
   restraint_edge: 10.0
   restraint_frozen: 1000.0
   tolerance: 10.0          # kJ/mol/nm

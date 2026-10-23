@@ -127,3 +127,56 @@ def test_run(cfg, manifest):
         assert fh.read().startswith("data_")
     assert manifest.get_result("1vfb", minimise.STAGE)["rmsd_crop"] > 0
     assert Crop.from_dict(manifest.get_result("1vfb", crop.STAGE)) == result
+
+
+def test_bfactor_restraint_matches_thermal_spread():
+    cfg = MinimiseConfig(bfactor_scale=1.0)
+    # B = 20 A^2 at 300 K: U = 0.253 A^2 per axis, k = kT / U = 2.36 kcal/mol/A^2
+    assert minimise.bfactor_restraint(20.0, cfg) == pytest.approx(2.35, abs=0.02)
+    assert minimise.bfactor_restraint(10.0, cfg) == pytest.approx(
+        2 * minimise.bfactor_restraint(20.0, cfg)
+    )
+    # clamped to [restraint_min, restraint_max]
+    assert minimise.bfactor_restraint(0.5, cfg) == cfg.restraint_max
+    assert minimise.bfactor_restraint(500.0, cfg) == cfg.restraint_min
+    # the default scale 2 doubles it
+    assert minimise.bfactor_restraint(20.0, MinimiseConfig()) == pytest.approx(
+        2 * minimise.bfactor_restraint(20.0, cfg)
+    )
+
+
+def test_uninformative_bfactors():
+    assert minimise.bfactors_informative([10.0, 25.0, 40.0])
+    assert not minimise.bfactors_informative([20.0, 20.0, 20.0])  # all equal
+    assert not minimise.bfactors_informative([0.0, 10.0, 30.0])  # not positive
+    assert not minimise.bfactors_informative([])
+
+
+def test_restraint_mode_and_fallbacks(cfg):
+    entry, path, result = _crop(cfg, "1vfb")
+    _, res = minimise.minimise_entry(path, result, "XRAY", SMALL, CPU, CCD)
+    assert res.restraint_mode == "bfactor"
+    _, res = minimise.minimise_entry(path, result, "ELECTRON_MICROSCOPY", SMALL, CPU, CCD)
+    assert res.restraint_mode == "fixed"
+    fixed = MinimiseConfig(platform="CPU", restraint_mode="fixed")
+    _, res = minimise.minimise_entry(path, result, "XRAY", SMALL, fixed, CCD)
+    assert res.restraint_mode == "fixed"
+
+
+def test_clash_count():
+    st = read_structure(FIXTURES / "1vfb_updated.cif.gz")
+    st.remove_hydrogens()
+    st.remove_alternative_conformations()
+    crop_keys = {(ch.name, r.label_seq) for ch in st[0] for r in ch if r.label_seq}
+    from fechy_cropy_emy.structure import disulfide_bonds
+
+    # the deposited structure has no clashes once disulfide partners are excluded
+    assert minimise.count_clashes(st, crop_keys, disulfide_bonds(st)) == 0
+    assert minimise.count_clashes(st, crop_keys, []) > 0  # Cb-Sg across disulfides
+    # pushing a side chain onto its neighbour creates clashes
+    residue = st[0]["C"][10]
+    other = st[0]["C"][40]
+    shift = other["CA"][0].pos - residue["CA"][0].pos
+    for atom in residue:
+        atom.pos = atom.pos + shift
+    assert minimise.count_clashes(st, crop_keys, disulfide_bonds(st)) > 0

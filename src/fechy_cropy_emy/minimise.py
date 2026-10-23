@@ -18,9 +18,14 @@
   over all atoms. Non-bonded interactions are excluded between covalently
   linked units (glycan - Asn) and between a cap and the frozen residue whose
   positions it copies.
-* Restraints on heavy atoms: ``restraint_crop`` in the crop, rising linearly
-  with the distance from the crop to ``restraint_edge`` at the outer edge of
-  the shell; caps get ``restraint_edge``.
+* Restraints on heavy atoms follow the B-factors: an atom with isotropic
+  displacement U = B / 8 pi^2 per axis gets k = kT / U (times
+  ``bfactor_scale``, clamped to [``restraint_min``, ``restraint_max``]), so
+  well-ordered atoms are held tightly and mobile ones loosely. Cryo-EM entries
+  and X-ray entries without informative B-factors (all equal or not positive)
+  use the fixed ``restraint_crop`` instead. Towards the outer edge of the shell
+  restraints rise linearly to ``restraint_edge``; copied caps get
+  ``restraint_edge``, ideal caps none.
 
 The result is the region with minimised coordinates (caps, hydrogens and
 atoms added by PDBFixer removed) as mmCIF, plus metrics.
@@ -52,6 +57,7 @@ from fechy_cropy_emy.structure import (
     CRYSTALLIZATION_AIDS,
     STANDARD_RESIDUES,
     PolymerChain,
+    disulfide_bonds,
     ligand_groups,
     ligand_residues,
     polymer_chains,
@@ -68,6 +74,11 @@ MAX_FILLED_GAP = 2
 # ions with Amber14 parameters (amber14/tip3p.xml)
 ION_TEMPLATES = {"BA", "BR", "CA", "CD", "CL", "CO", "CU", "FE", "HG", "IOD", "K", "LI", "MG",
                  "MN", "NA", "NI", "SR", "ZN"}  # fmt: skip
+# van der Waals radii (Angstrom) for the clash count
+CLASH_RADII = {"C": 1.7, "N": 1.55, "O": 1.52, "S": 1.8, "SE": 1.9, "P": 1.8}
+# overlap (Angstrom) beyond which two heavy atoms clash (MolProbity uses 0.4)
+CLASH_OVERLAP = 0.4
+BOLTZMANN_KCAL = 0.0019872  # kcal/mol/K
 # OBC2 / mbondi2: radius (Angstrom) and screening factor per element
 GB_PARAMETERS = {"H": (1.2, 0.85), "C": (1.7, 0.72), "N": (1.55, 0.79), "O": (1.5, 0.85),
                  "S": (1.8, 0.96), "P": (1.85, 0.86), "F": (1.5, 0.88), "CL": (1.7, 0.80),
@@ -90,6 +101,10 @@ class MinimiseResult:
     frozen_parametrised: list[str] = field(default_factory=list)
     frozen_steric_only: dict[str, str] = field(default_factory=dict)  # name -> reason
     platform: str = ""
+    restraint_mode: str = ""  # bfactor or fixed (as used, after fallback)
+    # clashing heavy-atom pairs involving the crop, before and after
+    clashes_initial: int = 0
+    clashes_final: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -178,6 +193,58 @@ def nme_cap(
     psi = dihedral(n, ca, c, o) + 180.0
     n_next = place(n, ca, c, 1.33, 116.2, psi)
     return {"N": n_next, "CH3": place(ca, c, n_next, 1.46, 121.7, 180.0)}, True
+
+
+def count_clashes(st: gemmi.Structure, crop_keys: set, links: list[tuple]) -> int:
+    """Heavy-atom pairs overlapping by more than CLASH_OVERLAP, involving the crop.
+
+    Pairs within a residue, between sequence neighbours, between covalently
+    linked residues (`links`, e.g. disulfides and glycan links), polar N/O pairs
+    (hydrogen bonds), S-S pairs and ions (metal coordination) are ignored.
+    """
+    keys, xyz, elements = [], [], []
+    for chain in st[0]:
+        for residue in chain:
+            if residue.entity_type == gemmi.EntityType.Polymer:
+                key = (chain.name, residue.label_seq)
+            else:
+                key = ("ligand", residue.subchain, str(residue.seqid))
+            heavy = [atom for atom in residue if not atom.is_hydrogen()]
+            if residue.entity_type != gemmi.EntityType.Polymer and len(heavy) == 1:
+                continue  # ion
+            for atom in heavy:
+                keys.append(key)
+                xyz.append((atom.pos.x, atom.pos.y, atom.pos.z))
+                elements.append(atom.element.name.upper())
+    if not xyz:
+        return 0
+    linked = {frozenset(pair) for pair in links}
+    polar = {"N", "O"}
+    cutoff = 2 * max(CLASH_RADII.values()) - CLASH_OVERLAP
+    count = 0
+    for i, j in cKDTree(np.array(xyz)).query_pairs(cutoff):
+        a, b = keys[i], keys[j]
+        if a == b or (a not in crop_keys and b not in crop_keys):
+            continue
+        if a[0] == b[0] and a[0] != "ligand" and abs(a[1] - b[1]) <= 1:
+            continue
+        ea, eb = elements[i], elements[j]
+        if frozenset((a, b)) in linked or {ea, eb} <= polar or ea == eb == "S":
+            continue
+        limit = CLASH_RADII.get(ea, 1.7) + CLASH_RADII.get(eb, 1.7) - CLASH_OVERLAP
+        if np.linalg.norm(np.subtract(xyz[i], xyz[j])) < limit:
+            count += 1
+    return count
+
+
+def bfactors_informative(b_values: list[float]) -> bool:
+    return bool(b_values) and min(b_values) > 0 and float(np.std(b_values)) >= 1.0
+
+
+def bfactor_restraint(b: float, cfg: MinimiseConfig) -> float:
+    """Restraint (kcal/mol/A^2) whose thermal spread matches the B-factor."""
+    k = cfg.bfactor_scale * BOLTZMANN_KCAL * cfg.temperature * 8 * math.pi**2 / b
+    return min(cfg.restraint_max, max(cfg.restraint_min, k))
 
 
 # region ----------------------------------------------------------------------
@@ -283,7 +350,9 @@ def _region(st: gemmi.Structure, crop: Crop, method: str) -> tuple[_Region, dict
         if not group.parents:
             # free groups (e.g. an oligosaccharide) are linked among themselves
             members = [k for k in group.residues if k in frozen]
-            links.extend((a, b) for i, a in enumerate(members) for b in members[i + 1 :])
+            links.extend(
+                (a, b) for i, a in enumerate(members) for b in members[i + 1 :]  # noqa: E203
+            )
     for auth, p in [k for k in frozen if k[0] != "ligand"]:
         for neighbour in ((auth, p - 1), (auth, p + 1)):
             if neighbour[1] in positions[auth]:
@@ -491,9 +560,17 @@ def minimise_entry(
         for i in residue_atoms.get(a, ()):
             for j in residue_atoms.get(b, ()):
                 excluded.add((min(i, j), max(i, j)))
+    caps_by_source: dict[tuple, list[int]] = defaultdict(list)
     for i, source in cap_atoms.items():
         for j in residue_atoms.get(source, ()) if source else ():
             excluded.add((min(i, j), max(i, j)))
+        if source:
+            caps_by_source[source].append(i)
+    # the NME and ACE on both sides of a frozen residue both copy its CA
+    for atoms in caps_by_source.values():
+        for a, i in enumerate(atoms):
+            for j in atoms[a + 1 :]:  # noqa: E203
+                excluded.add((min(i, j), max(i, j)))
     existing = {
         tuple(sorted(nonbonded.getExceptionParameters(k)[:2]))
         for k in range(nonbonded.getNumExceptions())
@@ -513,6 +590,20 @@ def minimise_entry(
     ]  # fmt: skip
     distance = cKDTree(original[crop_heavy] * 10.0).query(original * 10.0)[0]
     shell = max(crop_cfg.shell_cutoff, 1e-6)
+    b_factor = {
+        ((chain.name, residue.label_seq), atom.name): atom.b_iso
+        for chain in st[0]
+        for residue in chain
+        if residue.entity_type == gemmi.EntityType.Polymer
+        for atom in residue
+    }
+    region_b = [
+        b_factor[k] for i, k in polymer_atoms.items() if elements[i] != "H" and k in b_factor
+    ]
+    use_b = (
+        cfg.restraint_mode == "bfactor" and method == "XRAY" and bfactors_informative(region_b)
+    )
+    result.restraint_mode = "bfactor" if use_b else "fixed"
     restraint = mm.CustomExternalForce("0.5*k*((x-x0)^2+(y-y0)^2+(z-z0)^2)")
     for name in ("k", "x0", "y0", "z0"):
         restraint.addPerParticleParameter(name)
@@ -524,8 +615,11 @@ def minimise_entry(
         elif i in cap_atoms:
             k = cfg.restraint_edge
         else:
+            k_atom = cfg.restraint_crop
+            if use_b and polymer_atoms.get(i) in b_factor:
+                k_atom = bfactor_restraint(b_factor[polymer_atoms[i]], cfg)
             frac = min(1.0, distance[i] / shell)
-            k = cfg.restraint_crop + (cfg.restraint_edge - cfg.restraint_crop) * frac
+            k = k_atom + max(0.0, cfg.restraint_edge - k_atom) * frac
         restraint.addParticle(i, [k * KCAL_A2_TO_KJ_NM2, *original[i]])
     system.addForce(restraint)
 
@@ -547,6 +641,10 @@ def minimise_entry(
 
     # write the minimised coordinates back to the original atoms
     keep = {key for key in residue_atoms}
+    region_st = st.clone()
+    _keep_region(region_st, keep)
+    bonded_pairs = region.links + disulfide_bonds(region_st)
+    result.clashes_initial = count_clashes(region_st, region.crop_keys, bonded_pairs)
     new_xyz: dict[tuple, np.ndarray] = {}
     for i, (key, name) in polymer_atoms.items():
         new_xyz[(key, name)] = final[i] * 10.0
@@ -569,6 +667,21 @@ def minimise_entry(
                 if key in region.crop_keys:
                     crop_shifts.append(shift)
                 atom.pos = gemmi.Position(*xyz)
+    _keep_region(st, keep)
+    result.clashes_final = count_clashes(st, region.crop_keys, bonded_pairs)
+
+    result.n_atoms = system.getNumParticles()
+    result.n_caps = sum(f.ace is not None for f in region.fragments) + sum(
+        f.nme is not None for f in region.fragments
+    )
+    result.rmsd_crop = float(np.sqrt(np.mean(np.square(crop_shifts)))) if crop_shifts else 0.0
+    result.max_shift = max(shifts, default=0.0)
+    result.platform = context.getPlatform().getName()
+    return st, result
+
+
+def _keep_region(st: gemmi.Structure, keep: set) -> None:
+    """Remove all residues whose key is not in `keep`."""
     for chain in st[0]:
         for i in reversed(range(len(chain))):
             residue = chain[i]
@@ -579,15 +692,6 @@ def minimise_entry(
             if key not in keep:
                 del chain[i]
     st.remove_empty_chains()
-
-    result.n_atoms = system.getNumParticles()
-    result.n_caps = sum(f.ace is not None for f in region.fragments) + sum(
-        f.nme is not None for f in region.fragments
-    )
-    result.rmsd_crop = float(np.sqrt(np.mean(np.square(crop_shifts)))) if crop_shifts else 0.0
-    result.max_shift = max(shifts, default=0.0)
-    result.platform = context.getPlatform().getName()
-    return st, result
 
 
 # stage runner ----------------------------------------------------------------
@@ -657,7 +761,10 @@ def run(
             status, result = future.result()
             if status == DONE:
                 manifest.put_result(pdb_id, STAGE, result)
-                message = f"rmsd {result['rmsd_crop']:.2f} A"
+                message = (
+                    f"rmsd {result['rmsd_crop']:.2f} A, {result['restraint_mode']} restraints, "
+                    f"clashes {result['clashes_initial']} -> {result['clashes_final']}"
+                )
                 if result["frozen_steric_only"]:
                     message += f", steric only: {', '.join(result['frozen_steric_only'])}"
                 manifest.set_status(pdb_id, STAGE, DONE, message)

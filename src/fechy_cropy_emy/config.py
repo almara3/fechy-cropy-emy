@@ -79,9 +79,19 @@ class CropConfig:
 
 @dataclass
 class MinimiseConfig:
-    # harmonic position restraints on heavy atoms (kcal/mol/A^2): weak in the
-    # crop, rising linearly with the distance from the crop to `restraint_edge`
-    # at the outer edge of the shell
+    # harmonic position restraints on heavy atoms (kcal/mol/A^2). "bfactor": each
+    # atom's restraint matches its B-factor, k = scale * kT * 8 pi^2 / B, clamped
+    # to [restraint_min, restraint_max]; "fixed" (and the fallback for cryo-EM or
+    # uninformative B-factors): `restraint_crop`. Towards the outer edge of the
+    # shell the restraint rises linearly to `restraint_edge`.
+    restraint_mode: str = "bfactor"
+    # B-factors include static disorder and model error besides thermal motion;
+    # 2 (about half of B thermal) removed all but one of 81 clashes on 40 X-ray
+    # entries with the smallest crop RMSD (median 0.22 A; scale 1: 0.28 A)
+    bfactor_scale: float = 2.0
+    temperature: float = 300.0
+    restraint_min: float = 0.5
+    restraint_max: float = 10.0
     restraint_crop: float = 2.5
     restraint_edge: float = 10.0
     # ligands, glycans, ions and modified residues stay at their positions

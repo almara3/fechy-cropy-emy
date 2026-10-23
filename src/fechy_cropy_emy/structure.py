@@ -18,6 +18,7 @@ from pathlib import Path
 
 import gemmi
 import numpy as np
+from scipy.spatial import cKDTree
 
 ResidueKey = tuple[str, int]
 LigandKey = tuple[str, str, str]
@@ -29,6 +30,9 @@ CRYSTALLIZATION_AIDS = frozenset(
      "MPD", "MES", "CD", "IOD"}
 )  # fmt: skip
 WATERS = frozenset({"HOH", "DOD", "WAT"})
+# geometric bond detection where mmCIF connection records are missing (Angstrom)
+DISULFIDE_CUTOFF = 2.5
+COVALENT_CUTOFF = 2.0
 
 # Residues that are a single token in OpenFold3; everything else (modified
 # residues, ligands, glycans) is tokenised per heavy atom. MSE is converted to MET.
@@ -195,13 +199,55 @@ def _connections(st: gemmi.Structure, kind: gemmi.ConnectionType) -> list[tuple]
     return pairs
 
 
+def _first_conformer_atoms(st: gemmi.Structure):
+    """(residue key, atom) of heavy atoms, first conformer only."""
+    for chain in st[0]:
+        for residue in chain:
+            if residue.entity_type == gemmi.EntityType.Polymer:
+                if residue.label_seq is None:
+                    continue
+                key = (chain.name, residue.label_seq)
+            else:
+                key = ("ligand", residue.subchain, str(residue.seqid))
+            for atom in residue:
+                if not atom.is_hydrogen() and atom.altloc in ("\0", "A"):
+                    yield key, atom
+
+
+def _close_pairs(st: gemmi.Structure, select, cutoff: float) -> set[tuple]:
+    """Residue pairs with selected heavy atoms closer than `cutoff` (geometric bonds)."""
+    keys, xyz = [], []
+    for key, atom in _first_conformer_atoms(st):
+        if select(key, atom):
+            keys.append(key)
+            xyz.append((atom.pos.x, atom.pos.y, atom.pos.z))
+    if len(xyz) < 2:
+        return set()
+    return {
+        (keys[i], keys[j])
+        for i, j in cKDTree(np.array(xyz)).query_pairs(cutoff)
+        if keys[i] != keys[j]
+    }
+
+
 def disulfide_bonds(st: gemmi.Structure) -> list[tuple[ResidueKey, ResidueKey]]:
-    """Disulfides between polymer residues as ((auth chain, label_seq_id), ...) pairs."""
-    return [
-        (a, b)
+    """Disulfides between polymer residues as ((auth chain, label_seq_id), ...) pairs.
+
+    Recorded links plus SG-SG pairs closer than 2.5 A, since older entries often
+    lack the records.
+    """
+    pairs = {
+        frozenset((a, b))
         for a, b in _connections(st, gemmi.ConnectionType.Disulf)
         if a[0] != "ligand" and b[0] != "ligand"
-    ]
+    }
+    pairs |= {
+        frozenset(pair)
+        for pair in _close_pairs(
+            st, lambda key, atom: key[0] != "ligand" and atom.name == "SG", DISULFIDE_CUTOFF
+        )
+    }
+    return sorted(tuple(sorted(p)) for p in pairs if len(p) == 2)
 
 
 def ligand_groups(
@@ -210,7 +256,16 @@ def ligand_groups(
     """Group ligand residues by covalent bonds and orient attached groups to the polymer."""
     neighbours: dict = {key: set() for key in ligands}
     attachments: dict[LigandKey, set[ResidueKey]] = {key: set() for key in ligands}
-    for a, b in _connections(st, gemmi.ConnectionType.Covale):
+    # recorded links plus non-ion ligand atoms within bonding distance of another
+    # residue (some entries lack the records, e.g. for N-glycans)
+    ions = {key for key, lig in ligands.items() if lig.is_ion}
+    geometric = _close_pairs(
+        st,
+        lambda key, atom: key not in ions and (key[0] != "ligand" or key in ligands),
+        COVALENT_CUTOFF,
+    )
+    geometric = {(a, b) for a, b in geometric if a in ligands or b in ligands}
+    for a, b in set(_connections(st, gemmi.ConnectionType.Covale)) | geometric:
         for x, y in ((a, b), (b, a)):
             if x in ligands:
                 if y in ligands:

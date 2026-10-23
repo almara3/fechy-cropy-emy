@@ -132,16 +132,29 @@ ion parameters; GB/OBC2 implicit solvent). Only the crop is used for training.
   partial charges, built from the PDBe Chemical Component Dictionary (cached
   in `<work_dir>/ccd/`). If that fails, a unit gets element Lennard-Jones only
   and is reported under `frozen_steric_only`. Non-bonded interactions are
-  excluded between covalently linked units (e.g. glycan and Asn).
-- **Restraints** on heavy atoms: 2.5 kcal/mol/Å² in the crop, rising linearly
-  with the distance from the crop to 10 kcal/mol/Å² at the outer edge of the
-  shell. On 1FLR this gives a crop RMSD of 0.32 Å (95 % of atoms < 0.6 Å; the
-  largest shifts are surface side-chain tips such as Arg/Lys/Gln/Ser).
+  excluded between covalently linked units (e.g. glycan and Asn). Disulfides
+  and covalent ligand links are taken from the mmCIF connection records and,
+  because older entries often lack them, also detected geometrically
+  (SG–SG < 2.5 Å; non-ion ligand atom within 2.0 Å of another residue).
+- **Restraints** on heavy atoms follow the B-factors: an atom with isotropic
+  displacement U = B / 8π² per axis gets k = scale · kT / U, so well-ordered
+  atoms are held tightly and mobile ones loosely (clamped to 0.5–10
+  kcal/mol/Å²). The default scale 2 assumes about half of B is thermal motion
+  (the rest is static disorder and model error). Cryo-EM entries and X-ray
+  entries without informative B-factors use a fixed 2.5 kcal/mol/Å². Towards
+  the outer edge of the shell restraints rise to 10 kcal/mol/Å².
+
+  Calibration on 40 X-ray entries (crop RMSD median / clashes before → after):
+  fixed 2.5: 0.24 Å, 81 → 1; B-factor scale 0.5: 0.33 Å, 81 → 0; scale 1:
+  0.28 Å, 81 → 0; scale 2: 0.22 Å, 81 → 1. Clashes are heavy-atom pairs
+  overlapping by more than 0.4 Å (MolProbity's criterion), ignoring hydrogen
+  bonds, metal coordination and covalently linked residues.
 - MSE is minimised as MET (as in OpenFold3) and written back as MSE.
 
 The output contains only the original heavy atoms (no hydrogens, caps or atoms
 added by PDBFixer). Metrics per entry: energies, crop RMSD, largest shift,
-parametrised and steric-only frozen units. OpenMM uses the fastest platform
+clashes before and after, restraint mode used, parametrised and steric-only
+frozen units. OpenMM uses the fastest platform
 (CUDA on a GPU machine); on a 12-core CPU an entry takes about 15 s.
 
 PDB release dates come from the PDBe search index (stage 1); they are needed

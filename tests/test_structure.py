@@ -85,3 +85,28 @@ def test_ions_and_modified_polymer_residues():
     dna = polymer_chains(st)["A"]
     assert dna.is_nucleic_acid and dna.residue_names[1] == "64T"
     assert "64T" not in STANDARD_RESIDUES
+
+
+def test_bonds_are_found_without_connection_records():
+    for name, n_disulfides in (("1vfb", 6), ("2aep", 11)):
+        st = read_structure(FIXTURES / f"{name}_updated.cif.gz")
+        recorded = disulfide_bonds(st)
+        st.connections.clear()
+        assert disulfide_bonds(st) == recorded and len(recorded) == n_disulfides
+
+    st = read_structure(FIXTURES / "2aep_updated.cif.gz")
+    ligands = ligand_residues(st, CRYSTALLIZATION_AIDS)
+    attached = {g.residues[0]: g.attached_to for g in ligand_groups(st, ligands) if g.attached_to}
+    st.connections.clear()
+    groups = ligand_groups(st, ligands)
+    assert {g.residues[0]: g.attached_to for g in groups if g.attached_to} == attached
+    tree = next(g for g in groups if len(g.residues) == 7)  # glycan tree still connected
+    assert tree.parents[("ligand", "D", "1")] == ("A", 126)
+
+
+def test_ions_are_not_linked_geometrically():
+    # Ni in 1KEG is coordinated at ~2 A by the light chain but not covalently bound
+    st = read_structure(FIXTURES / "1keg_updated.cif.gz")
+    st.connections.clear()
+    (nickel,) = ligand_groups(st, ligand_residues(st))
+    assert not nickel.attached_to
