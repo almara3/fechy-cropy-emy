@@ -52,3 +52,12 @@ export:
   target: openfold3==0.5.0   # needs: pip install -e ".[openfold3-0.5]"
   ccd_path: /path/to/components.cif   # wwPDB CCD, e.g. files.wwpdb.org/pub/pdb/data/monomers/
   workers: 2
+
+split:
+  cutoff_date: "2025-06-30"     # training cutoff of openbind-2025-06-30-174k
+  cdr_min_seq_id: 0.8
+  cdr_coverage: 0.8
+  antigen_cluster_identity: 40
+  val_fraction: 0.5
+  min_eval_entries: 50
+  seed: 0

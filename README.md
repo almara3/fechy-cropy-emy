@@ -31,7 +31,7 @@ stopped.
 | 4 crop | `fce crop [--retry-failed]` | interface crop (default 256 tokens) + minimisation shell |
 | 5 minimise | `fce minimise [--retry-failed]` | `<work_dir>/minimised/<id>.cif.gz`: crop + shell with minimised coordinates |
 | 6 export | `fce export [--retry-failed]` | training data in the format of `export.target`, e.g. OpenFold3 0.5.0 |
-| 7 split | *todo* | deduplicated, clustered train/val split |
+| 7 split | `fce split` | `<work_dir>/split/split.csv`; with an export: training/validation/test dataset caches |
 
 Other commands: `fce status`, `fce show-config`.
 
@@ -198,6 +198,46 @@ standard residues are one token; modified residues, ligands and standard
 residues with an extra covalent bond to a ligand or to the next residue (e.g.
 a glycosylated Asn whose glycan is in the crop) count their heavy atoms,
 including the unresolved ones OpenFold3 adds from the CCD.
+
+### Split (stage 7)
+
+Evaluation entries must be new to the model being fine-tuned
+(`openbind-2025-06-30-174k`: PDB up to `split.cutoff_date`, 2025-06-30) and
+must not resemble the training entries.
+
+- **Antibody clusters:** MMseqs2 on the concatenated CDRs (≥ 80 % identity and
+  coverage) of every antibody copy in SAbDab2, including apo antibodies. An
+  antibody is *known* if its cluster has a member released on or before the
+  cutoff.
+- **Antigen clusters:** PDBe's 40 % sequence clusters (OpenFold3 clusters
+  protein chains at 40 %). An antigen is *known* if any PDB entity in its
+  cluster was released on or before the cutoff — the model saw the whole PDB,
+  not only antibody complexes. Antigens without a PDBe cluster (short peptides,
+  DNA/RNA) are compared by exact sequence and ligand antigens by CCD
+  components, both within SAbDab2 only. An antigen with several components is
+  known if any of them is.
+
+| category (released after the cutoff) | antibody | antigen | split |
+|---|---|---|---|
+| `both_new` | new | new | evaluation (main benchmark) |
+| `new_antibody` | new | known | evaluation |
+| `new_antigen` | known | new | evaluation |
+| `seen` | known | known | training |
+
+Entries released on or before the cutoff are training data. Evaluation entries
+are split into validation and test along shared antibody/antigen clusters, so
+the two never share a cluster; with fewer than `min_eval_entries` (50)
+`both_new` entries per set, everything goes to test. Evaluate each category
+separately: `both_new` is the main number.
+
+Every chain gets a cluster id (antibody chains their antibody cluster, antigen
+chains their antigen cluster). The `openfold3==0.5.0` export writes
+`training_cache.json` (OpenFold3's clustered format: entries are sampled with
+weight 1 / cluster size, so near-duplicate complexes on popular targets do not
+dominate) and `validation_cache.json` / `test_cache.json` (OpenFold3's
+validation format with `sabdab_annotation` AB-H/AB-L/AG and metrics on the
+antibody–antigen interfaces). Run `fce split` after `fce export`; it writes
+the caches for all exported entries.
 
 PDB release dates come from the PDBe search index (stage 1); they are needed
 to split the data against the OpenFold3 training cutoff (2025-06-30 for the

@@ -17,12 +17,21 @@ Output, laid out like OpenFold3's ``preprocess_pdb_of3.py``::
 Train with OpenFold3's token cropping disabled (``crop.token_crop.enabled:
 false``) or a token budget of at least the crop size, so the crops are used
 as they are.
+
+After the split (stage 7) :meth:`OpenFold3Exporter.write_split` adds the
+dataset caches: ``training_cache.json`` (clustered dataset, sampled with
+weights 1 / cluster size) and ``validation_cache.json`` / ``test_cache.json``
+(validation format, metrics on the antibody-antigen interfaces). MSA and
+template fields stay empty (training without alignments).
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
+from collections import Counter
+from dataclasses import fields
 import shutil
 import tempfile
 from importlib import metadata
@@ -95,6 +104,30 @@ def _jsonable(value):
     if isinstance(value, np.generic):
         return value.item()
     return value
+
+
+SABDAB_ANNOTATION = {
+    ("antibody", False): "AB-H",
+    ("antibody", True): "AB-L",
+    ("antigen", False): "AG",
+}
+
+
+def _role(cluster: str, entry: dict) -> str | None:
+    """'antibody', 'antigen' or None (context) for a chain cluster id of an entry."""
+    if cluster.rsplit(":", 1)[0] == entry["antibody_cluster"]:
+        return "antibody"
+    if cluster in entry["antigen_clusters"]:
+        return "antigen"
+    return None
+
+
+def _novel(role: str | None, entry: dict) -> bool:
+    if role == "antibody":
+        return not entry["antibody_known"]
+    if role == "antigen":
+        return not entry["antigen_known"]
+    return False
 
 
 class OpenFold3Exporter:
@@ -190,3 +223,119 @@ class OpenFold3Exporter:
         self.out_dir.mkdir(parents=True, exist_ok=True)
         with open(self.out_dir / "metadata.json", "w") as fh:
             json.dump(index, fh, indent=2)
+
+    def write_split(self, split: dict[str, dict], exported: dict[str, dict]) -> None:
+        """Training, validation and test caches of the exported entries."""
+        from openfold3.core.data.primitives.caches import format as fmt
+
+        sets: dict[str, list[str]] = {}
+        for pdb_id in sorted(exported):
+            if pdb_id in split:
+                sets.setdefault(split[pdb_id]["split"], []).append(pdb_id)
+        for name, pdb_ids in sets.items():
+            validation = name != "train"
+            cache = self._cache(fmt, name, pdb_ids, split, exported, validation)
+            path = self.out_dir / f"{'training' if name == 'train' else name}_cache.json"
+            cache.to_json(path)
+
+    def _cache(self, fmt, name, pdb_ids, split, exported, validation: bool):
+        chain_cls = fmt.ValidationDatasetChainData if validation else fmt.ClusteredDatasetChainData
+        iface_cls = (
+            fmt.ValidationDatasetInterfaceData if validation else fmt.ClusteredDatasetInterfaceData
+        )
+        struct_cls = (
+            fmt.ValidationDatasetStructureData if validation else fmt.ClusteredDatasetStructureData
+        )
+        refmol_cls = (
+            fmt.ValidationDatasetReferenceMoleculeData
+            if validation
+            else fmt.DatasetReferenceMoleculeData
+        )
+        cache_cls = fmt.ValidationDatasetCache if validation else fmt.ClusteredDatasetCache
+
+        # cluster ids of all chains and interfaces; sizes count members in this set
+        entries = {}
+        for pdb_id in pdb_ids:
+            data = exported[pdb_id]["structure_data"]
+            known = split[pdb_id]["chain_clusters"]
+            chains = {
+                cid: known.get(c["label_asym_id"])
+                or f"ccd:{c.get('reference_mol_id') or c['label_asym_id']}"
+                for cid, c in data["chains"].items()
+            }
+            interfaces = {
+                f"{a}_{b}": "_".join(sorted((chains[a], chains[b])))
+                for a, b in data["interfaces"]
+            }
+            entries[pdb_id] = (data, chains, interfaces)
+        chain_sizes = Counter(c for _, chains, _ in entries.values() for c in chains.values())
+        iface_sizes = Counter(i for _, _, ifaces in entries.values() for i in ifaces.values())
+
+        structure_data = {}
+        for pdb_id, (data, chains, interfaces) in entries.items():
+            entry = split[pdb_id]
+            chain_data = {}
+            for cid, c in data["chains"].items():
+                cluster = chains[cid]
+                extra = {}
+                if validation:
+                    role = _role(cluster, entry)
+                    extra = dict(
+                        low_homology=_novel(role, entry),
+                        metric_eligible=role is not None,
+                        use_metrics=role is not None,
+                        ranking_model_fit=None,
+                        source_subset="multimer",
+                        sabdab_annotation=SABDAB_ANNOTATION.get(
+                            (role, cluster.endswith(":L"))
+                        ),
+                    )
+                chain_data[cid] = chain_cls(
+                    label_asym_id=c["label_asym_id"],
+                    auth_asym_id=c["auth_asym_id"],
+                    entity_id=int(c["entity_id"]),
+                    molecule_type=c["molecule_type"],
+                    reference_mol_id=c.get("reference_mol_id"),
+                    alignment_representative_id=None,
+                    template_ids=None,
+                    cluster_id=cluster,
+                    cluster_size=chain_sizes[cluster],
+                    **extra,
+                )
+            interface_data = {}
+            for iid, cluster in interfaces.items():
+                extra = {}
+                if validation:
+                    roles = {_role(chains[x], entry) for x in iid.split("_")}
+                    pair = roles == {"antibody", "antigen"}
+                    extra = dict(
+                        low_homology=pair and entry["category"] != "seen",
+                        metric_eligible=pair,
+                        use_metrics=pair,
+                        source_subset="multimer",
+                    )
+                interface_data[iid] = iface_cls(
+                    cluster_id=cluster, cluster_size=iface_sizes[cluster], **extra
+                )
+            common = dict(
+                release_date=datetime.date.fromisoformat(data["release_date"]),
+                resolution=data.get("resolution"),
+                chains=chain_data,
+                interfaces=interface_data,
+            )
+            if validation:
+                common["token_count"] = int(data["token_count"])
+            structure_data[pdb_id] = struct_cls(**common)
+
+        names = {f.name for f in fields(refmol_cls)}
+        reference_data = {}
+        for pdb_id in pdb_ids:
+            for mol_id, mol in exported[pdb_id]["reference_molecule_data"].items():
+                values = {k: v for k, v in mol.items() if k in names}
+                values.setdefault("set_fallback_to_nan", False)
+                reference_data[mol_id] = refmol_cls(**values)
+        return cache_cls(
+            name=f"fce_{name}",
+            structure_data=structure_data,
+            reference_molecule_data=reference_data,
+        )

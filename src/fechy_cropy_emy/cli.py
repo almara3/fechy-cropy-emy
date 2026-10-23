@@ -9,7 +9,7 @@ from typing import Optional
 import typer
 import yaml
 
-from fechy_cropy_emy import annotate, crop, export, fetch, minimise, query
+from fechy_cropy_emy import annotate, crop, export, fetch, minimise, query, split
 from fechy_cropy_emy.config import Config, load_config
 from fechy_cropy_emy.http import make_client
 from fechy_cropy_emy.manifest import Manifest
@@ -109,6 +109,17 @@ def export_cmd(
     with Manifest(cfg.manifest_path) as manifest:
         counts = export.run(cfg, manifest, retry_failed=retry_failed, limit=limit)
     typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()) + f" -> {cfg.export_dir}")
+
+
+@app.command("split")
+def split_cmd(config: Optional[Path] = ConfigOpt, work_dir: Optional[Path] = WorkDirOpt) -> None:
+    """Stage 7: train/validation/test split against the training cutoff (+ caches)."""
+    cfg = _setup(config, work_dir)
+    with Manifest(cfg.manifest_path) as manifest, make_client(cfg.http) as client:
+        counts = split.run(cfg, manifest, client)
+    for key, n in counts.items():
+        typer.echo(f"{key:>28}: {n}")
+    typer.echo(f"-> {cfg.split_dir / 'split.csv'}")
 
 
 @app.command("status")

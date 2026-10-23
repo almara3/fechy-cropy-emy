@@ -127,6 +127,25 @@ class ExportConfig:
 
 
 @dataclass
+class SplitConfig:
+    # training cutoff of the model to fine-tune (openbind-2025-06-30-174k); entries
+    # released later are evaluation candidates
+    cutoff_date: str = "2025-06-30"
+    # antibodies: MMseqs2 clusters of the concatenated CDRs
+    cdr_min_seq_id: float = 0.8
+    cdr_coverage: float = 0.8
+    # antigens: PDBe sequence clusters at this identity (30/40/50/70/90/95/100);
+    # 40 is OpenFold3's protein chain clustering
+    antigen_cluster_identity: int = 40
+    # share of the evaluation clusters that go to validation (rest: test)
+    val_fraction: float = 0.5
+    # validation and test each need this many "both new" entries, else test only
+    min_eval_entries: int = 50
+    seed: int = 0
+    mmseqs: str = "mmseqs"
+
+
+@dataclass
 class HttpConfig:
     timeout: float = 60.0
     retries: int = 3
@@ -143,6 +162,7 @@ class Config:
     crop: CropConfig = field(default_factory=CropConfig)
     minimise: MinimiseConfig = field(default_factory=MinimiseConfig)
     export: ExportConfig = field(default_factory=ExportConfig)
+    split: SplitConfig = field(default_factory=SplitConfig)
 
     @property
     def manifest_path(self) -> Path:
@@ -163,6 +183,10 @@ class Config:
     @property
     def minimised_dir(self) -> Path:
         return self.work_dir / "minimised"
+
+    @property
+    def split_dir(self) -> Path:
+        return self.work_dir / "split"
 
     @property
     def export_dir(self) -> Path:

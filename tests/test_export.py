@@ -165,3 +165,55 @@ def test_export_stage(cfg, manifest, tmp_path):
     assert index["structure_data"]["1vfb"]["release_date"] == "1994-05-31"
     assert index["structure_data"]["1vfb"]["token_count"] == result.n_tokens
     assert any((cfg.export_dir / "reference_mols").glob("*.sdf"))
+
+
+@needs_openfold3
+def test_openfold3_dataset_caches(cfg, tmp_path):
+    from openfold3.core.data.io.dataset_cache import read_datacache
+    from openfold3.core.data.primitives.caches.format import (
+        ClusteredDatasetCache,
+        ValidationDatasetCache,
+    )
+
+    from fechy_cropy_emy.exporters.openfold3 import OpenFold3Exporter
+    from fechy_cropy_emy.split import chain_clusters
+
+    exporter = OpenFold3Exporter(ExportConfig(ccd_path=str(CCD_FILE)), tmp_path / "out")
+    exported, split = {}, {}
+    acfg = AnnotateConfig(anarcii_fallback=False)
+    for pdb_id, split_name, antigen in (("1vfb", "train", "pdbe:1"), ("1flr", "test", "ccd:FLU")):
+        entry, path, result, minimised = _prepare(cfg, pdb_id, tmp_path)
+        document = export.minimised_mmcif(path, minimised, "2001-01-01")
+        exported[pdb_id] = exporter.export_entry(pdb_id, document, result)
+        ann = annotate.annotate_entry(entry, path, acfg)
+        antigens = {antigen: [c.label_asym for c in ann.chains if c.role == "antigen"]}
+        if not antigens[antigen]:
+            antigens[antigen] = [r[0] for lig in ann.ligands for r in lig.residues]
+        split[pdb_id] = {
+            "split": split_name,
+            "category": "pre_cutoff" if split_name == "train" else "both_new",
+            "antibody_cluster": f"ab:{pdb_id}",
+            "antibody_known": split_name == "train",
+            "antigen_clusters": list(antigens),
+            "antigen_known": split_name == "train",
+            "chain_clusters": chain_clusters(ann, f"ab:{pdb_id}", antigens),
+        }
+    exporter.write_split(split, exported)
+
+    train = read_datacache(tmp_path / "out" / "training_cache.json")
+    assert isinstance(train, ClusteredDatasetCache) and set(train.structure_data) == {"1vfb"}
+    chains = train.structure_data["1vfb"].chains
+    assert {c.cluster_id for c in chains.values()} == {"ab:1vfb:H", "ab:1vfb:L", "pdbe:1"}
+    assert all(c.cluster_size == 1 for c in chains.values())
+    assert all(c.alignment_representative_id is None for c in chains.values())
+
+    test = read_datacache(tmp_path / "out" / "test_cache.json")
+    assert isinstance(test, ValidationDatasetCache) and set(test.structure_data) == {"1flr"}
+    data = test.structure_data["1flr"]
+    annotations = {c.sabdab_annotation for c in data.chains.values()}
+    assert {"AB-H", "AB-L", "AG"} <= annotations
+    ligand = next(c for c in data.chains.values() if c.sabdab_annotation == "AG")
+    assert ligand.use_metrics and ligand.low_homology
+    metric_interfaces = [i for i in data.interfaces.values() if i.use_metrics]
+    assert metric_interfaces and len(metric_interfaces) < len(data.interfaces)
+    assert not (tmp_path / "out" / "validation_cache.json").exists()
