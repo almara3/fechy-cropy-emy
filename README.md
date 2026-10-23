@@ -178,3 +178,25 @@ pytest                 # offline tests
 pytest -m network      # live SAbDab2/PDBe tests
 pytest -m anarcii      # runs the ANARCII model (slow on CPU)
 ```
+
+Fixtures in `tests/fixtures/` are real PDBe structures covering every antigen
+type and antibody format; `tests/test_antigen_types.py` runs each through
+annotate → crop → minimise:
+
+| entry | covers |
+|---|---|
+| 1VFB | Fv + protein (lysozyme) |
+| 2AEP | Fv + glycoprotein, glycan trees and single NAGs, Ca²⁺ |
+| 1FLR | Fab + hapten (fluorescein) |
+| 1S3K | Fab + free oligosaccharide (Lewis Y) |
+| 1KEG | Fab + DNA with a modified nucleotide (64T), Ni²⁺ |
+| 5E08 | Fab + RNA |
+| 1MRF | Fab + nucleoside ligand (DI) |
+| 1KTR | scFv (VL–linker–VH) + peptide |
+| 5DFW | scFv (VH–linker–VL) + protein |
+| 3K7U | nanobody (VHH) + protein |
+| 7WS7 | cryo-EM Fv + protein (fixed-restraint fallback) |
+
+`tests/fixtures/sabdab2_summary_sample.csv` holds their SAbDab2 summary rows
+plus rows exercising the stage 1 filters; `tests/fixtures/ccd/` the CCD
+definitions the minimisation tests need.

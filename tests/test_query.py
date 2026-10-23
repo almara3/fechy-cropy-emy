@@ -23,7 +23,8 @@ def test_default_filters(cfg):
     entries = _select(cfg)
     # dropped: 11or (no antigen), 10ev (4.2 A), 2kh2 (NMR), 1ad9 (only an ion)
     assert sorted(entries) == [
-        "10ie", "10ja", "11ol", "12er", "1a3l", "1flr", "1keg", "1s3k", "1vfb", "2aep", "7kmg",
+        "10ie", "10ja", "11ol", "12er", "1a3l", "1flr", "1keg", "1ktr", "1mrf", "1s3k", "1vfb",
+        "2aep", "3k7u", "5dfw", "5e08", "7kmg", "7ws7",
     ]  # fmt: skip
 
 
@@ -65,7 +66,7 @@ def test_filters_are_configurable(cfg):
     assert "2aep" in entries  # PROTEIN|SUGAR still has a protein
 
     cfg.query.antibody_types = ["SD-H"]
-    assert sorted(_select(cfg)) == ["11ol"]
+    assert sorted(_select(cfg)) == ["11ol", "3k7u"]
 
 
 def _server(content: bytes):
@@ -86,8 +87,8 @@ def _server(content: bytes):
 def test_run_downloads_once_and_writes_manifest(cfg, manifest):
     handler, calls = _server(SAMPLE.read_bytes())
     with make_client(cfg.http, transport=httpx.MockTransport(handler)) as client:
-        assert query.run(cfg, manifest, client) == 11
-        assert query.run(cfg, manifest, client) == 11  # cached summary
+        assert query.run(cfg, manifest, client) == 17
+        assert query.run(cfg, manifest, client) == 17  # cached summary
         assert len(calls) == 1
         query.run(cfg, manifest, client, refresh=True)
         assert len(calls) == 2
