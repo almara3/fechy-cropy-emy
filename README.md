@@ -35,6 +35,33 @@ stopped.
 
 Other commands: `fce status`, `fce show-config`.
 
+### Datasets
+
+`dataset` in the config chooses the route; each needs its own `work_dir`
+(the manifest records its dataset and refuses the other):
+
+- `antibody` (default): antibody–antigen interfaces from SAbDab2, described
+  below.
+- `pdb`: entries sampled from the whole PDB by sequence cluster (in progress:
+  only stage 1 so far).
+
+### Selection of the `pdb` dataset (stage 1)
+
+All protein entities from X-ray or cryo-EM at ≤ 3.5 Å are read from the PDBe
+search index (about 450k entities in 52k clusters at 40 % identity, cached in
+`<work_dir>/pdbe_entities.csv`), and one entry is sampled per cluster.
+Training entries (released on or before `split.cutoff_date`) and evaluation
+entries (released later) are sampled separately, `pdb_query.train_clusters`
+(default 5000) and `pdb_query.eval_clusters` (default all), because a plain
+sample would hold only ~5 % evaluation candidates. Evaluation clusters with no
+protein released before the cutoff come first. Clusters and members are
+ordered by a hash of `pdb_query.seed` and earlier picks are kept, so raising a
+count only adds entries. SAbDab2 entries are left out so that both datasets
+can be merged.
+
+With the defaults (October 2026): 10,893 entries, 4,749 for training from
+5,000 clusters and 6,144 for evaluation from 9,245 clusters, 3,568 of them new.
+
 ### Selection (stage 1)
 
 Entries come from the [SAbDab2](https://sabdab.opig.stats.ox.ac.uk) summary

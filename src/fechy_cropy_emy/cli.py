@@ -9,12 +9,12 @@ from typing import Optional
 import typer
 import yaml
 
-from fechy_cropy_emy import annotate, crop, export, fetch, minimise, query, split
+from fechy_cropy_emy import annotate, crop, export, fetch, minimise, pdb_query, query, split
 from fechy_cropy_emy.config import Config, load_config
 from fechy_cropy_emy.http import make_client
 from fechy_cropy_emy.manifest import Manifest
 
-app = typer.Typer(no_args_is_help=True, help="Antibody-antigen interface dataset pipeline.")
+app = typer.Typer(no_args_is_help=True, help="Interface and binding-site crop dataset pipeline.")
 
 ConfigOpt = typer.Option(None, "--config", "-c", help="YAML config file.")
 WorkDirOpt = typer.Option(None, "--work-dir", "-w", help="Overrides work_dir from the config.")
@@ -28,17 +28,31 @@ def _setup(config: Optional[Path], work_dir: Optional[Path]) -> Config:
     return load_config(config, work_dir=work_dir)
 
 
+def _manifest(cfg: Config) -> Manifest:
+    """The manifest of the work_dir, checked to belong to `cfg.dataset`."""
+    manifest = Manifest(cfg.manifest_path)
+    try:
+        manifest.bind_dataset(cfg.dataset)
+    except ValueError as exc:
+        manifest.close()
+        raise typer.BadParameter(str(exc)) from exc
+    return manifest
+
+
 @app.command("query")
 def query_cmd(
     config: Optional[Path] = ConfigOpt,
     work_dir: Optional[Path] = WorkDirOpt,
-    refresh: bool = typer.Option(False, help="Re-download the SAbDab2 summary."),
+    refresh: bool = typer.Option(
+        False, help="Re-download the SAbDab2 summary (and the PDBe entity index)."
+    ),
 ) -> None:
-    """Stage 1: select antibody-antigen entries from the SAbDab2 summary."""
+    """Stage 1: select entries (SAbDab2 antibody complexes or PDB clusters)."""
     cfg = _setup(config, work_dir)
-    with Manifest(cfg.manifest_path) as manifest, make_client(cfg.http) as client:
-        n = query.run(cfg, manifest, client, refresh=refresh)
-    typer.echo(f"{n} antibody-antigen entries in {cfg.manifest_path}")
+    stage = pdb_query if cfg.dataset == "pdb" else query
+    with _manifest(cfg) as manifest, make_client(cfg.http) as client:
+        n = stage.run(cfg, manifest, client, refresh=refresh)
+    typer.echo(f"{n} {cfg.dataset} entries in {cfg.manifest_path}")
 
 
 @app.command("fetch")
@@ -50,7 +64,7 @@ def fetch_cmd(
 ) -> None:
     """Stage 2: download updated mmCIF files from PDBe."""
     cfg = _setup(config, work_dir)
-    with Manifest(cfg.manifest_path) as manifest, make_client(cfg.http) as client:
+    with _manifest(cfg) as manifest, make_client(cfg.http) as client:
         counts = fetch.run(cfg, manifest, client, retry_failed=retry_failed, limit=limit)
     typer.echo(f"fetched: {counts['done']}, failed: {counts['failed']}")
 
@@ -64,7 +78,9 @@ def annotate_cmd(
 ) -> None:
     """Stage 3: resolve antibody/antigen chains and pick one copy per entry."""
     cfg = _setup(config, work_dir)
-    with Manifest(cfg.manifest_path) as manifest:
+    if cfg.dataset != "antibody":
+        raise typer.BadParameter(f"annotate is not implemented for dataset {cfg.dataset!r}")
+    with _manifest(cfg) as manifest:
         counts = annotate.run(cfg, manifest, retry_failed=retry_failed, limit=limit)
     typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()))
 
@@ -78,7 +94,7 @@ def crop_cmd(
 ) -> None:
     """Stage 4: crop the antibody-antigen interface and its minimisation shell."""
     cfg = _setup(config, work_dir)
-    with Manifest(cfg.manifest_path) as manifest:
+    with _manifest(cfg) as manifest:
         counts = crop.run(cfg, manifest, retry_failed=retry_failed, limit=limit)
     typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()))
 
@@ -92,7 +108,7 @@ def minimise_cmd(
 ) -> None:
     """Stage 5: restrained energy minimisation of crop and shell."""
     cfg = _setup(config, work_dir)
-    with Manifest(cfg.manifest_path) as manifest, make_client(cfg.http) as client:
+    with _manifest(cfg) as manifest, make_client(cfg.http) as client:
         counts = minimise.run(cfg, manifest, client, retry_failed=retry_failed, limit=limit)
     typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()))
 
@@ -106,7 +122,7 @@ def export_cmd(
 ) -> None:
     """Stage 6: write the minimised crops in the format of `export.target`."""
     cfg = _setup(config, work_dir)
-    with Manifest(cfg.manifest_path) as manifest:
+    with _manifest(cfg) as manifest:
         counts = export.run(cfg, manifest, retry_failed=retry_failed, limit=limit)
     typer.echo(", ".join(f"{k}: {v}" for k, v in counts.items()) + f" -> {cfg.export_dir}")
 
@@ -115,7 +131,7 @@ def export_cmd(
 def split_cmd(config: Optional[Path] = ConfigOpt, work_dir: Optional[Path] = WorkDirOpt) -> None:
     """Stage 7: train/validation/test split against the training cutoff (+ caches)."""
     cfg = _setup(config, work_dir)
-    with Manifest(cfg.manifest_path) as manifest, make_client(cfg.http) as client:
+    with _manifest(cfg) as manifest, make_client(cfg.http) as client:
         counts = split.run(cfg, manifest, client)
     for key, n in counts.items():
         typer.echo(f"{key:>28}: {n}")
@@ -127,6 +143,7 @@ def status_cmd(config: Optional[Path] = ConfigOpt, work_dir: Optional[Path] = Wo
     """Show per-stage counts from the manifest."""
     cfg = load_config(config, work_dir=work_dir)
     with Manifest(cfg.manifest_path) as manifest:
+        typer.echo(f"dataset: {manifest.dataset() or '-'}")
         typer.echo(f"entries: {len(manifest.pdb_ids())}")
         for stage, counts in sorted(manifest.summary().items()):
             typer.echo(f"{stage:>10}: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))

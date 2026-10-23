@@ -32,3 +32,15 @@ def test_unknown_key_is_rejected(tmp_path):
     path.write_text("query:\n  max_resolutoin: 3.0\n")
     with pytest.raises(ValueError, match="max_resolutoin"):
         load_config(path)
+
+
+def test_dataset_switch(tmp_path):
+    assert load_config().dataset == "antibody"
+    path = tmp_path / "cfg.yml"
+    path.write_text("dataset: pdb\npdb_query:\n  train_clusters: 100\n  eval_clusters: null\n")
+    cfg = load_config(path)
+    assert cfg.dataset == "pdb"
+    assert cfg.pdb_query.train_clusters == 100 and cfg.pdb_query.eval_clusters is None
+    path.write_text("dataset: pdbx\n")
+    with pytest.raises(ValueError, match="pdbx"):
+        load_config(path)

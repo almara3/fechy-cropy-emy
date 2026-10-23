@@ -18,6 +18,8 @@ from typing import Any
 
 import yaml
 
+DATASETS = ("antibody", "pdb")
+
 
 @dataclass
 class QueryConfig:
@@ -34,6 +36,34 @@ class QueryConfig:
             "PROTEIN", "PEPTIDE", "HAPTEN", "SUGAR", "NUCLEOTIDE", "DNA", "RNA"
         ]
     )  # fmt: skip
+
+
+@dataclass
+class PdbQueryConfig:
+    """Selection of the `pdb` dataset: one entry per sequence cluster.
+
+    Training entries (released on or before `split.cutoff_date`) and evaluation
+    entries (released later) are sampled separately so that evaluation is large
+    enough; evaluation clusters without a member released before the cutoff
+    (all methods) come first. Clusters and members are ordered by a hash of the
+    seed, so raising a count only adds entries.
+    """
+
+    # values of the PDBe search field `experimental_method`
+    methods: list[str] = field(
+        default_factory=lambda: ["X-ray diffraction", "Electron Microscopy"]
+    )
+    max_resolution: float = 3.5
+    # protein sequence clusters of PDBe (30/40/50/70/90/95/100); 40 is OpenFold3's
+    cluster_identity: int = 40
+    # number of clusters to sample entries from (null: all)
+    train_clusters: int | None = 5000
+    eval_clusters: int | None = None
+    # leave out entries of SAbDab2 (antibody route), so the datasets can be merged
+    exclude_antibodies: bool = True
+    seed: int = 0
+    # documents per request to the PDBe search index
+    page_size: int = 50000
 
 
 @dataclass
@@ -155,8 +185,11 @@ class HttpConfig:
 @dataclass
 class Config:
     work_dir: Path = Path("data")
+    # "antibody": antibody-antigen interfaces from SAbDab2; "pdb": clusters of the PDB
+    dataset: str = "antibody"
     http: HttpConfig = field(default_factory=HttpConfig)
     query: QueryConfig = field(default_factory=QueryConfig)
+    pdb_query: PdbQueryConfig = field(default_factory=PdbQueryConfig)
     fetch: FetchConfig = field(default_factory=FetchConfig)
     annotate: AnnotateConfig = field(default_factory=AnnotateConfig)
     crop: CropConfig = field(default_factory=CropConfig)
@@ -171,6 +204,10 @@ class Config:
     @property
     def summary_path(self) -> Path:
         return self.work_dir / "sabdab2_summary.csv"
+
+    @property
+    def pdbe_entities_path(self) -> Path:
+        return self.work_dir / "pdbe_entities.csv"
 
     @property
     def cif_dir(self) -> Path:
@@ -224,4 +261,6 @@ def load_config(path: str | Path | None = None, **overrides: Any) -> Config:
     values.update({k: v for k, v in overrides.items() if v is not None})
     cfg = _build(Config, values)
     cfg.work_dir = Path(cfg.work_dir)
+    if cfg.dataset not in DATASETS:
+        raise ValueError(f"unknown dataset {cfg.dataset!r}, expected one of {DATASETS}")
     return cfg

@@ -53,3 +53,12 @@ def test_summary_and_persistence(cfg):
     with Manifest(cfg.manifest_path) as m:
         assert m.summary() == {"fetch": {DONE: 1, FAILED: 1}}
         assert m.get_status("1aaa", "fetch") == DONE
+
+
+def test_dataset_binding(manifest):
+    assert manifest.dataset() is None
+    manifest.bind_dataset("pdb")
+    manifest.bind_dataset("pdb")
+    assert manifest.dataset() == "pdb"
+    with pytest.raises(ValueError, match="separate work_dir"):
+        manifest.bind_dataset("antibody")

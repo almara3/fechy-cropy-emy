@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS stages (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (pdb_id, stage)
 );
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS results (
     pdb_id TEXT NOT NULL REFERENCES entries(pdb_id),
     stage TEXT NOT NULL,
@@ -98,6 +102,22 @@ class Manifest:
 
     def __exit__(self, *exc) -> None:
         self.close()
+
+    def dataset(self) -> str | None:
+        row = self._con.execute("SELECT value FROM meta WHERE key = 'dataset'").fetchone()
+        return row[0] if row else None
+
+    def bind_dataset(self, dataset: str) -> None:
+        """Record the dataset of this manifest; a work_dir holds only one."""
+        bound = self.dataset()
+        if bound is None:
+            with self._con:
+                self._con.execute("INSERT INTO meta VALUES ('dataset', ?)", (dataset,))
+        elif bound != dataset:
+            raise ValueError(
+                f"{self.path} belongs to dataset {bound!r}, not {dataset!r}; "
+                "use a separate work_dir per dataset"
+            )
 
     # entries -----------------------------------------------------------
 

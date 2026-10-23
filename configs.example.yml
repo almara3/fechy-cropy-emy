@@ -1,6 +1,7 @@
 # Only values that differ from the defaults are needed.
 # `fce show-config -c configs.example.yml` prints the full effective config.
 work_dir: data
+dataset: antibody   # or pdb (use a separate work_dir per dataset)
 
 http:
   timeout: 60
@@ -10,6 +11,15 @@ query:
   methods: [XRAY, ELECTRON_MICROSCOPY]
   max_resolution: 3.5
   antigen_types: [PROTEIN, PEPTIDE, HAPTEN, SUGAR, NUCLEOTIDE, DNA, RNA]
+
+pdb_query:          # only for dataset: pdb
+  methods: [X-ray diffraction, Electron Microscopy]
+  max_resolution: 3.5
+  cluster_identity: 40
+  train_clusters: 5000
+  eval_clusters: null  # all
+  exclude_antibodies: true
+  seed: 0
 
 fetch:
   workers: 4
