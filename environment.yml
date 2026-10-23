@@ -3,7 +3,7 @@ channels:
   - conda-forge
   - bioconda
 dependencies:
-  - python>=3.11,<3.13
+  - python>=3.11,<3.14     # tested with 3.12 and 3.13
   - pip
   # core
   - numpy>=1.26
@@ -21,7 +21,7 @@ dependencies:
   - openff-toolkit
   - openff-nagl
   - openff-nagl-models
-  - rdkit
+  - rdkit<2026             # openfold3 0.5.0 does not support rdkit 2026 (its issue #285)
   # dataset split (sequence clustering)
   - mmseqs2
   # dev
