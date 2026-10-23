@@ -243,6 +243,13 @@ PDB release dates come from the PDBe search index (stage 1); they are needed
 to split the data against the OpenFold3 training cutoff (2025-06-30 for the
 default `openbind-2025-06-30-174k` parameters).
 
+## Full run and fine-tuning
+
+[docs/workstation_run.md](docs/workstation_run.md) describes the full run on a
+GPU workstation (setup, CCD download, all stages, checks) and fine-tuning
+OpenFold3 0.5.0 on the result, with a training config template in
+[docs/openfold3_finetune.example.yml](docs/openfold3_finetune.example.yml).
+
 ## Configuration
 
 All settings have defaults; a YAML file overrides any subset of them (see

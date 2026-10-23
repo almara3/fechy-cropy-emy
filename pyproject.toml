@@ -24,7 +24,7 @@ dependencies = [
 dev = ["pytest>=8.0"]
 # export targets (stage 6); only the one in `export.target` is needed.
 # openfold3 0.5.0 does not pin biotite, but its parser relies on biotite 1.x defaults
-openfold3-0.5 = ["openfold3==0.5.0", "biotite>=1.6,<2"]
+"openfold3-0.5" = ["openfold3==0.5.0", "biotite>=1.6,<2"]
 
 [project.scripts]
 fce = "fechy_cropy_emy.cli:app"
