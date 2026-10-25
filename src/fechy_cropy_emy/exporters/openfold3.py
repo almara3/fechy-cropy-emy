@@ -224,6 +224,13 @@ class OpenFold3Exporter:
         with open(self.out_dir / "metadata.json", "w") as fh:
             json.dump(index, fh, indent=2)
 
+    @staticmethod
+    def crop_outputs(out_dir: Path) -> dict[str, Path]:
+        structure_dir = out_dir / "structure_files"
+        if not structure_dir.is_dir():
+            return {}
+        return {d.name: d for d in structure_dir.iterdir() if d.is_dir()}
+
     def write_split(
         self, split: dict[str, dict], exported: dict[str, dict], entry_of: dict[str, str]
     ) -> None:

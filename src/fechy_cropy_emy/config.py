@@ -244,7 +244,10 @@ class Config:
     @property
     def export_dir(self) -> Path:
         """Output of the export stage, one folder per target ("openfold3-0.5.0")."""
-        return self.work_dir / "export" / self.export.target.replace("==", "-")
+        return self.target_dir(self.export.target)
+
+    def target_dir(self, target: str) -> Path:
+        return self.work_dir / "export" / target.replace("==", "-")
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

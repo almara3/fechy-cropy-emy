@@ -38,7 +38,9 @@ before crops had their own tables are converted when opened.
 | 6 export | `fce export [--retry-failed]` | training data in the format of `export.target`, e.g. OpenFold3 0.5.0 |
 | 7 split | `fce split` | `<work_dir>/split/split.csv`; with an export: training/validation/test dataset caches |
 
-Other commands: `fce status`, `fce show-config`.
+Other commands: `fce status`, `fce show-config`, and `fce prune [--yes]`, which
+removes the files of crops no longer in the manifest (left behind when an entry
+is cropped again; without `--yes` it only lists them).
 
 ### Datasets
 

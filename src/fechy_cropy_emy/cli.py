@@ -9,7 +9,9 @@ from typing import Optional
 import typer
 import yaml
 
-from fechy_cropy_emy import annotate, clean, crop, export, fetch, minimise, pdb_query, query, split
+from fechy_cropy_emy import (
+    annotate, clean, crop, export, fetch, minimise, pdb_query, prune, query, split
+)
 from fechy_cropy_emy.config import Config, load_config
 from fechy_cropy_emy.http import make_client
 from fechy_cropy_emy.manifest import Manifest
@@ -152,6 +154,32 @@ def split_cmd(config: Optional[Path] = ConfigOpt, work_dir: Optional[Path] = Wor
     for key, n in counts.items():
         typer.echo(f"{key:>28}: {n}")
     typer.echo(f"-> {cfg.split_dir / 'split.csv'}")
+
+
+@app.command("prune")
+def prune_cmd(
+    config: Optional[Path] = ConfigOpt,
+    work_dir: Optional[Path] = WorkDirOpt,
+    yes: bool = typer.Option(False, "--yes", help="Delete; without it only list the files."),
+) -> None:
+    """Remove files of crops that are no longer in the manifest (e.g. after re-cropping)."""
+    cfg = load_config(config, work_dir=work_dir)
+    if not cfg.manifest_path.exists():
+        raise typer.BadParameter(f"no manifest at {cfg.manifest_path}")
+    with Manifest(cfg.manifest_path) as manifest:
+        try:
+            stale = prune.stale_files(cfg, manifest)
+        except prune.PruneError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    for path in stale:
+        typer.echo(path)
+    if not stale:
+        typer.echo("nothing to prune")
+    elif yes:
+        prune.remove(stale)
+        typer.echo(f"removed {len(stale)} files/folders")
+    else:
+        typer.echo(f"{len(stale)} files/folders would be removed; rerun with --yes")
 
 
 @app.command("status")

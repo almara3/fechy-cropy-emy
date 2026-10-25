@@ -61,6 +61,10 @@ class Exporter(Protocol):
     def finalize(self, results: dict[str, dict]) -> None:
         """Write files that combine all crops (e.g. a metadata index)."""
 
+    @staticmethod
+    def crop_outputs(out_dir: Path) -> dict[str, Path]:
+        """crop_id -> file or folder written for that crop (used by prune)."""
+
 
 def exporter_class(target: str) -> type:
     if target not in TARGETS:
