@@ -37,7 +37,9 @@ def test_run(cfg, manifest):
     shutil.copy(VFB, path)
 
     assert crop.run(cfg, manifest) == {DONE: 1, "skipped": 0, "failed": 0}
-    result = Crop.from_dict(manifest.get_result("1vfb", crop.STAGE))
+    (record,) = manifest.crops("1vfb")
+    assert (record.crop_id, record.kind) == ("1vfb", crop.KIND)
+    result = Crop.from_dict(record.data)
     assert result.n_tokens == 256
     assert result.n_interface_in_crop == result.n_interface
 

@@ -120,7 +120,7 @@ def minimise_cmd(
     config: Optional[Path] = ConfigOpt,
     work_dir: Optional[Path] = WorkDirOpt,
     retry_failed: bool = typer.Option(False, help="Retry entries that failed before."),
-    limit: Optional[int] = typer.Option(None, help="Minimise at most this many entries."),
+    limit: Optional[int] = typer.Option(None, help="Minimise at most this many crops."),
 ) -> None:
     """Stage 5: restrained energy minimisation of crop and shell."""
     cfg = _setup(config, work_dir)
@@ -134,7 +134,7 @@ def export_cmd(
     config: Optional[Path] = ConfigOpt,
     work_dir: Optional[Path] = WorkDirOpt,
     retry_failed: bool = typer.Option(False, help="Retry entries that failed before."),
-    limit: Optional[int] = typer.Option(None, help="Export at most this many entries."),
+    limit: Optional[int] = typer.Option(None, help="Export at most this many crops."),
 ) -> None:
     """Stage 6: write the minimised crops in the format of `export.target`."""
     cfg = _setup(config, work_dir)
@@ -162,6 +162,9 @@ def status_cmd(config: Optional[Path] = ConfigOpt, work_dir: Optional[Path] = Wo
         typer.echo(f"dataset: {manifest.dataset() or '-'}")
         typer.echo(f"entries: {len(manifest.pdb_ids())}")
         for stage, counts in sorted(manifest.summary().items()):
+            typer.echo(f"{stage:>10}: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+        typer.echo(f"crops: {len(manifest.crop_ids())}")
+        for stage, counts in sorted(manifest.crop_summary().items()):
             typer.echo(f"{stage:>10}: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
 
 

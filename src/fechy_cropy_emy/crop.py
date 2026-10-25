@@ -30,7 +30,7 @@ from fechy_cropy_emy.cropping import (
 )
 from fechy_cropy_emy.fetch import cif_path
 from fechy_cropy_emy.http import make_client
-from fechy_cropy_emy.manifest import DONE, FAILED, SKIPPED, Manifest
+from fechy_cropy_emy.manifest import DONE, FAILED, SKIPPED, CropRecord, Manifest
 from fechy_cropy_emy.structure import (
     CRYSTALLIZATION_AIDS,
     LigandGroup,
@@ -46,6 +46,8 @@ from fechy_cropy_emy.tokenisation import atomizing_links, required_components, u
 log = logging.getLogger(__name__)
 
 STAGE = "crop"
+# the antibody dataset has one crop per entry, named like the entry
+KIND = "interface"
 ANTIBODY_GROUP, ANTIGEN_GROUP = "antibody", "antigen"
 
 
@@ -177,7 +179,7 @@ def run(
             pdb_id = futures[future]
             status, result = future.result()
             if status == DONE:
-                manifest.put_result(pdb_id, STAGE, result)
+                manifest.put_crops(pdb_id, [CropRecord(pdb_id, pdb_id, KIND, result)])
                 message = f"{result['n_tokens']} tokens, {result['n_fragments']} fragments"
                 manifest.set_status(pdb_id, STAGE, DONE, message)
             else:

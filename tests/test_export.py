@@ -11,7 +11,7 @@ from conftest import FIXTURES
 from fechy_cropy_emy import annotate, crop, export, minimise, query
 from fechy_cropy_emy.config import AnnotateConfig, CropConfig, ExportConfig, MinimiseConfig
 from fechy_cropy_emy.fetch import cif_path
-from fechy_cropy_emy.manifest import DONE
+from fechy_cropy_emy.manifest import DONE, CropRecord
 
 CCD = FIXTURES / "ccd"
 CCD_FILE = FIXTURES / "ccd_components_subset.cif"
@@ -149,8 +149,8 @@ def test_export_stage(cfg, manifest, tmp_path):
     entry, path, result, minimised = _prepare(cfg, "1vfb", tmp_path)
     entry.release_date = "1994-05-31"
     manifest.upsert_entries([entry])
-    manifest.put_result("1vfb", crop.STAGE, result.to_dict())
-    manifest.set_status("1vfb", minimise.STAGE, DONE)
+    manifest.put_crops("1vfb", [CropRecord("1vfb", "1vfb", crop.KIND, result.to_dict())])
+    manifest.set_crop_status("1vfb", minimise.STAGE, DONE)
     target = cif_path(cfg.cif_dir, "1vfb")
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(path, target)
@@ -198,7 +198,7 @@ def test_openfold3_dataset_caches(cfg, tmp_path):
             "antigen_known": split_name == "train",
             "chain_clusters": chain_clusters(ann, f"ab:{pdb_id}", antigens),
         }
-    exporter.write_split(split, exported)
+    exporter.write_split(split, exported, {p: p for p in exported})
 
     train = read_datacache(tmp_path / "out" / "training_cache.json")
     assert isinstance(train, ClusteredDatasetCache) and set(train.structure_data) == {"1vfb"}
@@ -217,3 +217,13 @@ def test_openfold3_dataset_caches(cfg, tmp_path):
     metric_interfaces = [i for i in data.interfaces.values() if i.use_metrics]
     assert metric_interfaces and len(metric_interfaces) < len(data.interfaces)
     assert not (tmp_path / "out" / "validation_cache.json").exists()
+
+    # several crops of one entry share its split and clusters
+    second = OpenFold3Exporter(ExportConfig(ccd_path=str(CCD_FILE)), tmp_path / "out2")
+    crops = {"1vfb_a": exported["1vfb"], "1vfb_b": exported["1vfb"], "1flr": exported["1flr"]}
+    second.write_split(split, crops, {"1vfb_a": "1vfb", "1vfb_b": "1vfb", "1flr": "1flr"})
+    train = read_datacache(tmp_path / "out2" / "training_cache.json")
+    assert set(train.structure_data) == {"1vfb_a", "1vfb_b"}
+    chains = train.structure_data["1vfb_b"].chains
+    assert {c.cluster_id for c in chains.values()} == {"ab:1vfb:H", "ab:1vfb:L", "pdbe:1"}
+    assert all(c.cluster_size == 2 for c in chains.values())

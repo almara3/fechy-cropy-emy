@@ -28,7 +28,6 @@ import gemmi
 
 from fechy_cropy_emy.config import Config, ExportConfig
 from fechy_cropy_emy.cropping import Crop
-from fechy_cropy_emy.crop import STAGE as CROP
 from fechy_cropy_emy.fetch import cif_path
 from fechy_cropy_emy.manifest import DONE, FAILED, Manifest
 from fechy_cropy_emy.minimise import STAGE as MINIMISE
@@ -56,11 +55,11 @@ class ExportError(Exception):
 class Exporter(Protocol):
     def __init__(self, cfg: ExportConfig, out_dir: Path) -> None: ...
 
-    def export_entry(self, pdb_id: str, document: gemmi.cif.Document, crop: Crop) -> dict:
-        """Write the entry's training data; returns what the manifest stores."""
+    def export_entry(self, crop_id: str, document: gemmi.cif.Document, crop: Crop) -> dict:
+        """Write the crop's training data; returns what the manifest stores."""
 
     def finalize(self, results: dict[str, dict]) -> None:
-        """Write files that combine all entries (e.g. a metadata index)."""
+        """Write files that combine all crops (e.g. a metadata index)."""
 
 
 def exporter_class(target: str) -> type:
@@ -138,14 +137,14 @@ def _init_worker(cfg: Config) -> None:
 
 
 def _work(
-    pdb_id: str, crop: dict, original: Path, minimised: Path, release_date: str | None
+    crop_id: str, crop: dict, original: Path, minimised: Path, release_date: str | None
 ) -> tuple[str, dict | str]:
     try:
         document = minimised_mmcif(original, minimised, release_date)
-        return DONE, _exporter.export_entry(pdb_id, document, Crop.from_dict(crop))
+        return DONE, _exporter.export_entry(crop_id, document, Crop.from_dict(crop))
     except ExportError as exc:
         return FAILED, str(exc)
-    except Exception as exc:  # noqa: BLE001 - recorded per entry, the run continues
+    except Exception as exc:  # noqa: BLE001 - recorded per crop, the run continues
         return FAILED, f"{type(exc).__name__}: {exc}"
 
 
@@ -153,9 +152,10 @@ def run(
     cfg: Config, manifest: Manifest, retry_failed: bool = False, limit: int | None = None
 ) -> dict[str, int]:
     exporter_class(cfg.export.target)  # fail early on a missing optional dependency
-    pdb_ids = manifest.pending(STAGE, requires=MINIMISE, retry_failed=retry_failed)[:limit]
+    crop_ids = manifest.pending_crops(STAGE, requires=MINIMISE, retry_failed=retry_failed)
+    crops = {crop_id: manifest.get_crop(crop_id) for crop_id in crop_ids[:limit]}
     counts = {DONE: 0, FAILED: 0}
-    log.info("exporting %d entries to %s", len(pdb_ids), cfg.export_dir)
+    log.info("exporting %d crops to %s", len(crops), cfg.export_dir)
     # fresh worker processes: forking after loading OpenMM/torch can deadlock
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(
@@ -167,30 +167,27 @@ def run(
         futures = {
             pool.submit(
                 _work,
-                pdb_id,
-                manifest.get_result(pdb_id, CROP),
-                cif_path(cfg.cif_dir, pdb_id),
-                minimised_path(cfg.minimised_dir, pdb_id),
-                manifest.get_entry(pdb_id).release_date,
-            ): pdb_id
-            for pdb_id in pdb_ids
+                crop_id,
+                c.data,
+                cif_path(cfg.cif_dir, c.pdb_id),
+                minimised_path(cfg.minimised_dir, crop_id),
+                manifest.get_entry(c.pdb_id).release_date,
+            ): crop_id
+            for crop_id, c in crops.items()
         }
         for future in as_completed(futures):
-            pdb_id = futures[future]
+            crop_id = futures[future]
             status, result = future.result()
             if status == DONE:
-                manifest.put_result(pdb_id, STAGE, result)
-                manifest.set_status(pdb_id, STAGE, DONE, result.get("message", ""))
+                manifest.put_crop_result(crop_id, STAGE, result)
+                manifest.set_crop_status(crop_id, STAGE, DONE, result.get("message", ""))
             else:
-                log.info("%s %s: %s", pdb_id, status, result)
-                manifest.set_status(pdb_id, STAGE, status, result)
+                log.info("%s %s: %s", crop_id, status, result)
+                manifest.set_crop_status(crop_id, STAGE, status, result)
             counts[status] += 1
 
-    # combined files cover every exported entry, also from earlier runs
-    done = {
-        pdb_id: manifest.get_result(pdb_id, STAGE)
-        for pdb_id in manifest.pdb_ids()
-        if manifest.get_status(pdb_id, STAGE) == DONE
-    }
-    exporter_class(cfg.export.target)(cfg.export, cfg.export_dir).finalize(done)
+    # combined files cover every exported crop, also from earlier runs
+    exporter_class(cfg.export.target)(cfg.export, cfg.export_dir).finalize(
+        manifest.crop_results(STAGE)
+    )
     return counts

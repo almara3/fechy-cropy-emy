@@ -152,7 +152,7 @@ class OpenFold3Exporter:
             self._ccd = CIFFile.read(self.cfg.ccd_path)
         return self._ccd
 
-    def export_entry(self, pdb_id: str, document: gemmi.cif.Document, crop: Crop) -> dict:
+    def export_entry(self, crop_id: str, document: gemmi.cif.Document, crop: Crop) -> dict:
         from biotite.structure.io.pdbx import CIFFile
         from openfold3.core.data.io.structure.atom_array import (
             read_atomarray_from_npz,
@@ -170,7 +170,7 @@ class OpenFold3Exporter:
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            mmcif = tmp / f"{pdb_id}.cif"
+            mmcif = tmp / f"{crop_id}.cif"
             document.write_file(str(mmcif))
             (tmp / "out").mkdir()
             (tmp / "reference_mols").mkdir()
@@ -190,7 +190,7 @@ class OpenFold3Exporter:
             cif_data = get_cif_block(CIFFile.read(mmcif))
             cropped_data = extract_chain_and_interface_metadata_of3(cropped, cif_data)
 
-            out = self.structure_dir / pdb_id / f"{pdb_id}.npz"
+            out = self.structure_dir / crop_id / f"{crop_id}.npz"
             out.parent.mkdir(parents=True, exist_ok=True)
             write_atomarray_to_npz(cropped, out)
             # reference molecules are shared between entries; first writer wins
@@ -217,28 +217,36 @@ class OpenFold3Exporter:
 
     def finalize(self, results: dict[str, dict]) -> None:
         index = {"structure_data": {}, "reference_molecule_data": {}}
-        for pdb_id, result in sorted(results.items()):
-            index["structure_data"][pdb_id] = result["structure_data"]
+        for crop_id, result in sorted(results.items()):
+            index["structure_data"][crop_id] = result["structure_data"]
             index["reference_molecule_data"].update(result["reference_molecule_data"])
         self.out_dir.mkdir(parents=True, exist_ok=True)
         with open(self.out_dir / "metadata.json", "w") as fh:
             json.dump(index, fh, indent=2)
 
-    def write_split(self, split: dict[str, dict], exported: dict[str, dict]) -> None:
-        """Training, validation and test caches of the exported entries."""
+    def write_split(
+        self, split: dict[str, dict], exported: dict[str, dict], entry_of: dict[str, str]
+    ) -> None:
+        """Training, validation and test caches of the exported crops.
+
+        `split` is keyed by entry, `exported` by crop; `entry_of` maps crop to entry.
+        A crop takes the split, category and chain clusters of its entry.
+        """
         from openfold3.core.data.primitives.caches import format as fmt
 
         sets: dict[str, list[str]] = {}
-        for pdb_id in sorted(exported):
-            if pdb_id in split:
-                sets.setdefault(split[pdb_id]["split"], []).append(pdb_id)
-        for name, pdb_ids in sets.items():
+        by_crop = {c: split[p] for c, p in entry_of.items() if p in split}
+        for crop_id in sorted(exported):
+            if crop_id in by_crop:
+                sets.setdefault(by_crop[crop_id]["split"], []).append(crop_id)
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        for name, crop_ids in sets.items():
             validation = name != "train"
-            cache = self._cache(fmt, name, pdb_ids, split, exported, validation)
+            cache = self._cache(fmt, name, crop_ids, by_crop, exported, validation)
             path = self.out_dir / f"{'training' if name == 'train' else name}_cache.json"
             cache.to_json(path)
 
-    def _cache(self, fmt, name, pdb_ids, split, exported, validation: bool):
+    def _cache(self, fmt, name, crop_ids, split, exported, validation: bool):
         chain_cls = fmt.ValidationDatasetChainData if validation else fmt.ClusteredDatasetChainData
         iface_cls = (
             fmt.ValidationDatasetInterfaceData if validation else fmt.ClusteredDatasetInterfaceData
@@ -255,9 +263,9 @@ class OpenFold3Exporter:
 
         # cluster ids of all chains and interfaces; sizes count members in this set
         entries = {}
-        for pdb_id in pdb_ids:
-            data = exported[pdb_id]["structure_data"]
-            known = split[pdb_id]["chain_clusters"]
+        for crop_id in crop_ids:
+            data = exported[crop_id]["structure_data"]
+            known = split[crop_id]["chain_clusters"]
             chains = {
                 cid: known.get(c["label_asym_id"])
                 or f"ccd:{c.get('reference_mol_id') or c['label_asym_id']}"
@@ -267,13 +275,13 @@ class OpenFold3Exporter:
                 f"{a}_{b}": "_".join(sorted((chains[a], chains[b])))
                 for a, b in data["interfaces"]
             }
-            entries[pdb_id] = (data, chains, interfaces)
+            entries[crop_id] = (data, chains, interfaces)
         chain_sizes = Counter(c for _, chains, _ in entries.values() for c in chains.values())
         iface_sizes = Counter(i for _, _, ifaces in entries.values() for i in ifaces.values())
 
         structure_data = {}
-        for pdb_id, (data, chains, interfaces) in entries.items():
-            entry = split[pdb_id]
+        for crop_id, (data, chains, interfaces) in entries.items():
+            entry = split[crop_id]
             chain_data = {}
             for cid, c in data["chains"].items():
                 cluster = chains[cid]
@@ -325,12 +333,12 @@ class OpenFold3Exporter:
             )
             if validation:
                 common["token_count"] = int(data["token_count"])
-            structure_data[pdb_id] = struct_cls(**common)
+            structure_data[crop_id] = struct_cls(**common)
 
         names = {f.name for f in fields(refmol_cls)}
         reference_data = {}
-        for pdb_id in pdb_ids:
-            for mol_id, mol in exported[pdb_id]["reference_molecule_data"].items():
+        for crop_id in crop_ids:
+            for mol_id, mol in exported[crop_id]["reference_molecule_data"].items():
                 values = {k: v for k, v in mol.items() if k in names}
                 values.setdefault("set_fallback_to_nan", False)
                 reference_data[mol_id] = refmol_cls(**values)

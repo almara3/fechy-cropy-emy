@@ -698,23 +698,23 @@ def _keep_region(st: gemmi.Structure, keep: set) -> None:
 # stage runner ----------------------------------------------------------------
 
 
-def output_path(minimised_dir: Path, pdb_id: str) -> Path:
-    return minimised_dir / f"{pdb_id}.cif.gz"
+def output_path(minimised_dir: Path, crop_id: str) -> Path:
+    return minimised_dir / f"{crop_id}.cif.gz"
 
 
 def _work(
-    pdb_id: str, crop: dict, path: Path, method: str, cfg: Config
+    crop_id: str, crop: dict, path: Path, method: str, cfg: Config
 ) -> tuple[str, dict | str]:
     try:
         st, result = minimise_entry(
             path, Crop.from_dict(crop), method, cfg.crop, cfg.minimise, cfg.ccd_dir
         )
-        out = output_path(cfg.minimised_dir, pdb_id)
+        out = output_path(cfg.minimised_dir, crop_id)
         out.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(out, "wt") as fh:
             fh.write(st.make_mmcif_document().as_string())
         return DONE, result.to_dict()
-    except Exception as exc:  # noqa: BLE001 - recorded per entry, the run continues
+    except Exception as exc:  # noqa: BLE001 - recorded per crop, the run continues
         return FAILED, f"{type(exc).__name__}: {exc}"
 
 
@@ -734,43 +734,44 @@ def _components(crop: dict, path: Path) -> set[str]:
 def run(
     cfg: Config, manifest: Manifest, client, retry_failed: bool = False, limit: int | None = None
 ) -> dict[str, int]:
-    pdb_ids = manifest.pending(STAGE, requires=CROP, retry_failed=retry_failed)[:limit]
-    crops = {pdb_id: manifest.get_result(pdb_id, CROP) for pdb_id in pdb_ids}
+    crop_ids = manifest.pending_crops(STAGE, retry_failed=retry_failed)[:limit]
+    crops = {crop_id: manifest.get_crop(crop_id) for crop_id in crop_ids}
+    methods = {c.pdb_id: manifest.get_entry(c.pdb_id).method for c in crops.values()}
     names: set[str] = set()
-    for pdb_id, crop in crops.items():
-        names |= _components(crop, cif_path(cfg.cif_dir, pdb_id))
+    for c in crops.values():
+        names |= _components(c.data, cif_path(cfg.cif_dir, c.pdb_id))
     fetch_components(client, cfg.http, names, cfg.ccd_dir)
 
     counts = {DONE: 0, FAILED: 0}
-    log.info("minimising %d entries", len(pdb_ids))
+    log.info("minimising %d crops", len(crop_ids))
     # fresh worker processes: forking a process with OpenMM/OpenFF threads can deadlock
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(max_workers=cfg.minimise.workers, mp_context=context) as pool:
         futures = {
             pool.submit(
                 _work,
-                pdb_id,
-                crops[pdb_id],
-                cif_path(cfg.cif_dir, pdb_id),
-                manifest.get_entry(pdb_id).method,
+                crop_id,
+                c.data,
+                cif_path(cfg.cif_dir, c.pdb_id),
+                methods[c.pdb_id],
                 cfg,
-            ): pdb_id
-            for pdb_id in pdb_ids
+            ): crop_id
+            for crop_id, c in crops.items()
         }
         for future in as_completed(futures):
-            pdb_id = futures[future]
+            crop_id = futures[future]
             status, result = future.result()
             if status == DONE:
-                manifest.put_result(pdb_id, STAGE, result)
+                manifest.put_crop_result(crop_id, STAGE, result)
                 message = (
                     f"rmsd {result['rmsd_crop']:.2f} A, {result['restraint_mode']} restraints, "
                     f"clashes {result['clashes_initial']} -> {result['clashes_final']}"
                 )
                 if result["frozen_steric_only"]:
                     message += f", steric only: {', '.join(result['frozen_steric_only'])}"
-                manifest.set_status(pdb_id, STAGE, DONE, message)
+                manifest.set_crop_status(crop_id, STAGE, DONE, message)
             else:
-                log.info("%s %s: %s", pdb_id, status, result)
-                manifest.set_status(pdb_id, STAGE, status, result)
+                log.info("%s %s: %s", crop_id, status, result)
+                manifest.set_crop_status(crop_id, STAGE, status, result)
             counts[status] += 1
     return counts

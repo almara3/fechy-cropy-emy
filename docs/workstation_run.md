@@ -67,11 +67,15 @@ exported entries. If you export more entries later, rerun `split`.
 
 ### Checking a stage
 
-`fce status` shows counts per stage. To see the reasons for skipped/failed entries:
+`fce status` shows counts per stage (entries up to crop, crops for minimise and
+export). To see the reasons for skipped/failed entries, and for failed crops:
 
 ```bash
 sqlite3 /data/fce/manifest.sqlite \
   "select stage, status, message, count(*) from stages where status != 'done'
+   group by stage, status, message order by count(*) desc limit 30"
+sqlite3 /data/fce/manifest.sqlite \
+  "select stage, status, message, count(*) from crop_stages where status != 'done'
    group by stage, status, message order by count(*) desc limit 30"
 ```
 

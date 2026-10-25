@@ -19,9 +19,13 @@ on biotite 1.x defaults).
 
 ## Pipeline
 
-Each stage is a sub-command. Progress is tracked per entry in
+Each stage is a sub-command. Progress is tracked in
 `<work_dir>/manifest.sqlite`, so every stage can be re-run and resumes where it
-stopped.
+stopped. Stages up to crop work per entry; the crop stage turns an entry into
+crops (antibody dataset: one, named like the entry, e.g. `1vfb`; pdb dataset:
+several), and minimise and export work per crop. Cropping an entry again
+replaces its crops and discards their minimisation and export. Manifests from
+before crops had their own tables are converted when opened.
 
 | stage | command | output |
 |---|---|---|
@@ -30,7 +34,7 @@ stopped.
 | 3 annotate | `fce annotate [--retry-failed]` | resolved antibody/antigen chains, CDRs, interface, one copy per entry |
 | 3 clean (`pdb`) | `fce clean [--retry-failed]` | instead of annotate: the chains and ligands OpenFold3 keeps |
 | 4 crop | `fce crop [--retry-failed]` | interface crop (default 256 tokens) + minimisation shell |
-| 5 minimise | `fce minimise [--retry-failed]` | `<work_dir>/minimised/<id>.cif.gz`: crop + shell with minimised coordinates |
+| 5 minimise | `fce minimise [--retry-failed]` | `<work_dir>/minimised/<crop_id>.cif.gz`: crop + shell with minimised coordinates |
 | 6 export | `fce export [--retry-failed]` | training data in the format of `export.target`, e.g. OpenFold3 0.5.0 |
 | 7 split | `fce split` | `<work_dir>/split/split.csv`; with an export: training/validation/test dataset caches |
 
@@ -225,7 +229,7 @@ out like the output of its `preprocess_pdb_of3.py`:
 
 ```
 <work_dir>/export/openfold3-0.5.0/
-  structure_files/<id>/<id>.npz   cropped structure (biotite atom array)
+  structure_files/<crop_id>/<crop_id>.npz   cropped structure (biotite atom array)
   reference_mols/<CCD>.sdf        reference molecules
   metadata.json                   structure_data + reference_molecule_data
 ```
@@ -284,7 +288,8 @@ weight 1 / cluster size, so near-duplicate complexes on popular targets do not
 dominate) and `validation_cache.json` / `test_cache.json` (OpenFold3's
 validation format with `sabdab_annotation` AB-H/AB-L/AG and metrics on the
 antibody–antigen interfaces). Run `fce split` after `fce export`; it writes
-the caches for all exported entries.
+the caches for all exported crops; every crop takes the split, category and
+chain clusters of its entry.
 
 PDB release dates come from the PDBe search index (stage 1); they are needed
 to split the data against the OpenFold3 training cutoff (2025-06-30 for the

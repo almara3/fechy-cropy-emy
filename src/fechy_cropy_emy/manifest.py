@@ -3,6 +3,12 @@
 The manifest makes every stage resumable: a stage asks for the entries that
 are not yet done (and whose prerequisite stage is done) and records the
 outcome for each entry.
+
+The crop stage turns an entry into one or more crops (antibody dataset: one,
+with the PDB id as crop id; pdb dataset: one per ligand site, interface tile
+and random crop). Crops have their own status and results for the stages that
+follow (minimise, export). Re-cropping an entry replaces its crops and drops
+what was computed from them.
 """
 
 from __future__ import annotations
@@ -80,7 +86,40 @@ CREATE TABLE IF NOT EXISTS results (
     data TEXT NOT NULL,
     PRIMARY KEY (pdb_id, stage)
 );
+CREATE TABLE IF NOT EXISTS crops (
+    crop_id TEXT PRIMARY KEY,
+    pdb_id TEXT NOT NULL REFERENCES entries(pdb_id),
+    kind TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS crops_pdb_id ON crops(pdb_id);
+CREATE TABLE IF NOT EXISTS crop_stages (
+    crop_id TEXT NOT NULL REFERENCES crops(crop_id),
+    stage TEXT NOT NULL,
+    status TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (crop_id, stage)
+);
+CREATE TABLE IF NOT EXISTS crop_results (
+    crop_id TEXT NOT NULL REFERENCES crops(crop_id),
+    stage TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (crop_id, stage)
+);
 """
+
+# stages that work on crops, and the kind of the single crop of older manifests
+CROP_STAGES = ("minimise", "export")
+LEGACY_CROP_KIND = "interface"
+
+
+@dataclass
+class CropRecord:
+    crop_id: str
+    pdb_id: str
+    kind: str  # e.g. interface, ligand, random
+    data: dict  # cropping.Crop.to_dict()
 
 
 def _instances_from_json(text: str) -> list[AntibodyInstance]:
@@ -93,6 +132,7 @@ class Manifest:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._con = sqlite3.connect(self.path)
         self._con.executescript(_SCHEMA)
+        self._migrate_single_crops()
 
     def close(self) -> None:
         self._con.close()
@@ -102,6 +142,39 @@ class Manifest:
 
     def __exit__(self, *exc) -> None:
         self.close()
+
+    def _migrate_single_crops(self) -> None:
+        """Manifests from before crop tables: the entry's crop becomes crop `pdb_id`."""
+        legacy = self._con.execute(
+            "SELECT r.pdb_id, r.data FROM results r WHERE r.stage = 'crop' "
+            "AND NOT EXISTS (SELECT 1 FROM crops c WHERE c.pdb_id = r.pdb_id)"
+        ).fetchall()
+        if not legacy:
+            return
+        marks = ",".join("?" * len(CROP_STAGES))
+        with self._con:
+            for pdb_id, data in legacy:
+                self._con.execute(
+                    "INSERT INTO crops VALUES (?, ?, ?, ?)", (pdb_id, pdb_id, LEGACY_CROP_KIND, data)
+                )
+                self._con.execute(
+                    "INSERT INTO crop_stages SELECT pdb_id, stage, status, message, updated_at "
+                    f"FROM stages WHERE pdb_id = ? AND stage IN ({marks})",
+                    (pdb_id, *CROP_STAGES),
+                )
+                self._con.execute(
+                    "INSERT INTO crop_results SELECT pdb_id, stage, data "
+                    f"FROM results WHERE pdb_id = ? AND stage IN ({marks})",
+                    (pdb_id, *CROP_STAGES),
+                )
+                for table in ("stages", "results"):
+                    self._con.execute(
+                        f"DELETE FROM {table} WHERE pdb_id = ? AND stage IN ({marks})",
+                        (pdb_id, *CROP_STAGES),
+                    )
+                self._con.execute(
+                    "DELETE FROM results WHERE pdb_id = ? AND stage = 'crop'", (pdb_id,)
+                )
 
     def dataset(self) -> str | None:
         row = self._con.execute("SELECT value FROM meta WHERE key = 'dataset'").fetchone()
@@ -227,10 +300,120 @@ class Manifest:
         return json.loads(row[0]) if row else None
 
     def summary(self) -> dict[str, dict[str, int]]:
-        """{stage: {status: count}}"""
+        """{stage: {status: count}} of entries"""
         out: dict[str, dict[str, int]] = {}
         for stage, status, n in self._con.execute(
             "SELECT stage, status, COUNT(*) FROM stages GROUP BY stage, status"
+        ):
+            out.setdefault(stage, {})[status] = n
+        return out
+
+    # crops ---------------------------------------------------------------
+
+    def put_crops(self, pdb_id: str, crops: list[CropRecord]) -> None:
+        """Replace the crops of an entry; results of its old crops are dropped."""
+        if any(c.pdb_id != pdb_id for c in crops):
+            raise ValueError(f"crops of another entry passed for {pdb_id}")
+        with self._con:
+            old = "SELECT crop_id FROM crops WHERE pdb_id = ?"
+            for table in ("crop_stages", "crop_results"):
+                self._con.execute(f"DELETE FROM {table} WHERE crop_id IN ({old})", (pdb_id,))
+            self._con.execute("DELETE FROM crops WHERE pdb_id = ?", (pdb_id,))
+            self._con.executemany(
+                "INSERT INTO crops VALUES (?, ?, ?, ?)",
+                [(c.crop_id, c.pdb_id, c.kind, json.dumps(c.data)) for c in crops],
+            )
+
+    def get_crop(self, crop_id: str) -> CropRecord | None:
+        row = self._con.execute(
+            "SELECT crop_id, pdb_id, kind, data FROM crops WHERE crop_id = ?", (crop_id,)
+        ).fetchone()
+        return CropRecord(row[0], row[1], row[2], json.loads(row[3])) if row else None
+
+    def crops(self, pdb_id: str | None = None) -> list[CropRecord]:
+        query = "SELECT crop_id, pdb_id, kind, data FROM crops"
+        params: tuple = ()
+        if pdb_id is not None:
+            query += " WHERE pdb_id = ?"
+            params = (pdb_id,)
+        rows = self._con.execute(query + " ORDER BY crop_id", params).fetchall()
+        return [CropRecord(r[0], r[1], r[2], json.loads(r[3])) for r in rows]
+
+    def crop_ids(self, pdb_id: str | None = None) -> list[str]:
+        query = "SELECT crop_id FROM crops"
+        params: tuple = ()
+        if pdb_id is not None:
+            query += " WHERE pdb_id = ?"
+            params = (pdb_id,)
+        return [r[0] for r in self._con.execute(query + " ORDER BY crop_id", params)]
+
+    def set_crop_status(self, crop_id: str, stage: str, status: str, message: str = "") -> None:
+        if status not in STATUSES:
+            raise ValueError(f"invalid status {status!r}, expected one of {STATUSES}")
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._con:
+            self._con.execute(
+                "INSERT INTO crop_stages VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(crop_id, stage) DO UPDATE SET status=excluded.status, "
+                "message=excluded.message, updated_at=excluded.updated_at",
+                (crop_id, stage, status, message, now),
+            )
+
+    def get_crop_status(self, crop_id: str, stage: str) -> str | None:
+        row = self._con.execute(
+            "SELECT status FROM crop_stages WHERE crop_id = ? AND stage = ?", (crop_id, stage)
+        ).fetchone()
+        return row[0] if row else None
+
+    def pending_crops(
+        self, stage: str, requires: str | None = None, retry_failed: bool = False
+    ) -> list[str]:
+        """Crop ids not yet done for `stage` (optionally requiring crop stage `requires`)."""
+        skip = (DONE, SKIPPED) if retry_failed else STATUSES
+        query = (
+            "SELECT c.crop_id FROM crops c "
+            "LEFT JOIN crop_stages s ON s.crop_id = c.crop_id AND s.stage = ? "
+            f"WHERE (s.status IS NULL OR s.status NOT IN ({','.join('?' * len(skip))}))"
+        )
+        params: list = [stage, *skip]
+        if requires is not None:
+            query += (
+                " AND EXISTS (SELECT 1 FROM crop_stages r WHERE r.crop_id = c.crop_id "
+                "AND r.stage = ? AND r.status = ?)"
+            )
+            params += [requires, DONE]
+        query += " ORDER BY c.crop_id"
+        return [r[0] for r in self._con.execute(query, params)]
+
+    def put_crop_result(self, crop_id: str, stage: str, data: dict) -> None:
+        with self._con:
+            self._con.execute(
+                "INSERT INTO crop_results VALUES (?, ?, ?) "
+                "ON CONFLICT(crop_id, stage) DO UPDATE SET data=excluded.data",
+                (crop_id, stage, json.dumps(data)),
+            )
+
+    def get_crop_result(self, crop_id: str, stage: str) -> dict | None:
+        row = self._con.execute(
+            "SELECT data FROM crop_results WHERE crop_id = ? AND stage = ?", (crop_id, stage)
+        ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def crop_results(self, stage: str) -> dict[str, dict]:
+        """crop_id -> result of every crop done for `stage`."""
+        rows = self._con.execute(
+            "SELECT r.crop_id, r.data FROM crop_results r JOIN crop_stages s "
+            "ON s.crop_id = r.crop_id AND s.stage = r.stage "
+            "WHERE r.stage = ? AND s.status = ? ORDER BY r.crop_id",
+            (stage, DONE),
+        )
+        return {crop_id: json.loads(data) for crop_id, data in rows}
+
+    def crop_summary(self) -> dict[str, dict[str, int]]:
+        """{stage: {status: count}} of crops"""
+        out: dict[str, dict[str, int]] = {}
+        for stage, status, n in self._con.execute(
+            "SELECT stage, status, COUNT(*) FROM crop_stages GROUP BY stage, status"
         ):
             out.setdefault(stage, {})[status] = n
         return out

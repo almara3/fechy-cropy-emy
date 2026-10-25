@@ -9,7 +9,7 @@ from fechy_cropy_emy import annotate, crop, minimise, query
 from fechy_cropy_emy.config import AnnotateConfig, CropConfig, MinimiseConfig
 from fechy_cropy_emy.cropping import Crop
 from fechy_cropy_emy.fetch import cif_path
-from fechy_cropy_emy.manifest import DONE
+from fechy_cropy_emy.manifest import DONE, CropRecord
 from fechy_cropy_emy.structure import polymer_chains, read_structure
 
 CCD = FIXTURES / "ccd"
@@ -114,7 +114,7 @@ def test_run(cfg, manifest):
     cfg.minimise = MinimiseConfig(platform="CPU", workers=1)
     entry, path, result = _crop(cfg, "1vfb")
     manifest.upsert_entries([entry])
-    manifest.put_result("1vfb", crop.STAGE, result.to_dict())
+    manifest.put_crops("1vfb", [CropRecord("1vfb", "1vfb", crop.KIND, result.to_dict())])
     manifest.set_status("1vfb", crop.STAGE, DONE)
     target = cif_path(cfg.cif_dir, "1vfb")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -125,8 +125,9 @@ def test_run(cfg, manifest):
     out = minimise.output_path(cfg.minimised_dir, "1vfb")
     with gzip.open(out, "rt") as fh:
         assert fh.read().startswith("data_")
-    assert manifest.get_result("1vfb", minimise.STAGE)["rmsd_crop"] > 0
-    assert Crop.from_dict(manifest.get_result("1vfb", crop.STAGE)) == result
+    assert manifest.get_crop_status("1vfb", minimise.STAGE) == DONE
+    assert manifest.get_crop_result("1vfb", minimise.STAGE)["rmsd_crop"] > 0
+    assert minimise.run(cfg, manifest, client=None) == {DONE: 0, "failed": 0}
 
 
 def test_bfactor_restraint_matches_thermal_spread():

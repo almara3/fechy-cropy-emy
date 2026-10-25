@@ -381,11 +381,7 @@ def _write_target_caches(cfg: Config, manifest: Manifest, results: list[SplitEnt
     from fechy_cropy_emy.export import STAGE as EXPORT
     from fechy_cropy_emy.export import exporter_class
 
-    exported = {
-        pdb_id: manifest.get_result(pdb_id, EXPORT)
-        for pdb_id in manifest.pdb_ids()
-        if manifest.get_status(pdb_id, EXPORT) == DONE
-    }
+    exported = manifest.crop_results(EXPORT)
     if not exported:
         log.info("no exported entries, no dataset caches written")
         return
@@ -394,7 +390,8 @@ def _write_target_caches(cfg: Config, manifest: Manifest, results: list[SplitEnt
     except ImportError as exc:
         log.warning("dataset caches not written: %s", exc)
         return
-    exporter.write_split({e.pdb_id: e.to_dict() for e in results}, exported)
+    entry_of = {crop_id: manifest.get_crop(crop_id).pdb_id for crop_id in exported}
+    exporter.write_split({e.pdb_id: e.to_dict() for e in results}, exported, entry_of)
 
 
 def _write_csv(path: Path, entries: list[SplitEntry]) -> None:
