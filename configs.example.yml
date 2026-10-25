@@ -41,6 +41,22 @@ crop:
   shell_cutoff: 10.0
   workers: 4
 
+pdb_crop:           # only for dataset: pdb
+  min_ligand_heavy_atoms: 4
+  min_site_contacts: 3
+  use_exclusion_list: true
+  glycan_sites: false
+  min_interface_residues: 10
+  same_site_overlap: 0.5
+  max_overlap: 0.9
+  random_coverage: 0.5
+  max_crops: null
+  max_tiles: null
+  max_ligand_crops: null
+  max_interface_crops: 8
+  max_random_crops: 8
+  seed: 0
+
 minimise:
   restraint_mode: bfactor  # or fixed
   bfactor_scale: 2.0

@@ -124,6 +124,46 @@ class CropConfig:
 
 
 @dataclass
+class PdbCropConfig:
+    """Crops of the `pdb` dataset (budget, transition zone and shell from `crop`).
+
+    Every entry gets one crop per distinct ligand site, crops tiled along every
+    distinct chain-chain interface, and random crops until `random_coverage` of
+    its resolved polymer residues are in a crop (at least one if nothing else).
+    Copies of a site or interface in other chains of the same entities are
+    skipped; so is a crop lying almost entirely inside an earlier one.
+    """
+
+    # ligand sites: ligand groups (molecule or glycan tree) other than ions,
+    # with at least this many heavy atoms and polymer residues in contact
+    min_ligand_heavy_atoms: int = 4
+    min_site_contacts: int = 3
+    # skip groups made only of AF3 SI Table 10 ligands (buffers, solvents, UNL),
+    # and glycans (AF3 SI Table 11) attached to a chain unless `glycan_sites`
+    use_exclusion_list: bool = True
+    glycan_sites: bool = False
+    # interfaces: polymer chain pairs with at least this many residues in contact
+    # (both chains); a further tile must add this many uncovered ones
+    min_interface_residues: int = 10
+    # copies: same ligand names / entity pair and this Jaccard overlap of the
+    # contacting residues, as (entity, label_seq_id)
+    same_site_overlap: float = 0.5
+    # a crop with this fraction of its units in one earlier crop is dropped
+    max_overlap: float = 0.9
+    random_coverage: float = 0.5
+    # limits per entry (null: none): all crops, tiles of one interface, crops per
+    # kind. Large complexes have many distinct interfaces (60 dev entries,
+    # uncapped: 65 % interface crops, a third from 3 entries); every ligand site
+    # is kept
+    max_crops: int | None = None
+    max_tiles: int | None = None
+    max_ligand_crops: int | None = None
+    max_interface_crops: int | None = 8
+    max_random_crops: int | None = 8
+    seed: int = 0
+
+
+@dataclass
 class MinimiseConfig:
     # harmonic position restraints on heavy atoms (kcal/mol/A^2). "bfactor": each
     # atom's restraint matches its B-factor, k = scale * kT * 8 pi^2 / B, clamped
@@ -209,6 +249,7 @@ class Config:
     annotate: AnnotateConfig = field(default_factory=AnnotateConfig)
     clean: CleanConfig = field(default_factory=CleanConfig)
     crop: CropConfig = field(default_factory=CropConfig)
+    pdb_crop: PdbCropConfig = field(default_factory=PdbCropConfig)
     minimise: MinimiseConfig = field(default_factory=MinimiseConfig)
     export: ExportConfig = field(default_factory=ExportConfig)
     split: SplitConfig = field(default_factory=SplitConfig)

@@ -50,7 +50,7 @@ is cropped again; without `--yes` it only lists them).
 - `antibody` (default): antibody–antigen interfaces from SAbDab2, described
   below.
 - `pdb`: entries sampled from the whole PDB by sequence cluster (in progress:
-  stages 1–3 so far).
+  stages 1–4 so far).
 
 ### Selection of the `pdb` dataset (stage 1)
 
@@ -172,6 +172,34 @@ never inside a residue. Other bonds are kept whole:
 - free ligand groups (e.g. a free oligosaccharide antigen) enter whole.
 
 A unit whose required partners do not fit the budget is not added.
+
+### Cropping of the `pdb` dataset (stage 4)
+
+Same budget, transition zone, bond rules and shell as above, but spatial
+crops around three kinds of seeds instead of one interface (`pdb_crop`
+settings):
+
+- **ligand** (`<id>_L00`, …): one crop per distinct ligand site, seeded on the
+  ligand group and ranked by distance to its heavy atoms, so the pocket comes
+  first; the whole group must fit. No sites: ions, groups made only of AF3 SI
+  Table 10 codes (buffers, solvents, UNL; note it also lists STU, CLR, GSH and
+  PLM, `use_exclusion_list: false` turns it off), N-glycans attached to a chain
+  (`glycan_sites`), groups with < 4 heavy atoms or < 3 polymer residues in
+  contact. Free sugars are sites. All sites are kept.
+- **interface** (`<id>_I00`, …): tiles along each distinct polymer chain pair
+  with ≥ 10 residues in contact; the first tile is the central part of the
+  interface, further ones cover what is left. At most 8 per entry.
+- **random** (`<id>_R00`, …): around random residues not in a crop yet, until
+  half of the resolved residues are covered, at least one per entry (e.g. a
+  single chain without ligands). At most 8 per entry.
+
+Copies in homo-oligomers (same ligand names or entity pair, ≥ 50 % overlap of
+the contacting residues) are skipped and counted in the crop's `centre`, which
+records what each crop is centred on; a crop lying ≥ 90 % inside an earlier
+one is dropped. On 60 random entries: 364 crops (6.1 per entry; 35 % ligand,
+47 % interface, 18 % random), median 256 tokens and 10 fragments. Large
+complexes give most crops (a photosystem: 33 chlorophyll sites); average
+evaluation metrics per entry rather than per crop.
 
 ### Minimisation (stage 5)
 
