@@ -1,6 +1,8 @@
+import copy
 import gzip
 import shutil
 
+import gemmi
 import numpy as np
 import pytest
 
@@ -154,6 +156,28 @@ def test_missing_ccd_falls_back_to_sterics(cfg, tmp_path):
     assert list(res.frozen_steric_only) == ["FLU C:600"]
     assert "no CCD definition" in res.frozen_steric_only["FLU C:600"]
     assert res.energy_final < res.energy_initial
+
+
+def test_unparametrised_molecule_fails_before_create_system():
+    # OpenFF has no bond term for carbon monoxide; the error must reach the steric fallback
+    cmo = gemmi.Residue()
+    cmo.name = "CMO"
+    for name, element, x in (("C", "C", 0.0), ("O", "O", 1.13)):
+        atom = gemmi.Atom()
+        atom.name, atom.element, atom.pos = name, gemmi.Element(element), gemmi.Position(x, 0, 0)
+        cmo.add_atom(atom)
+    with pytest.raises(Exception, match="BondHandler"):
+        minimise._frozen_molecule("CMO", cmo, CCD, CPU)
+
+
+def test_peptide_bond_across_unresolved_residues_joins_fragments(light_chain):
+    assert minimise._peptide_bonded(light_chain, 10, 11)
+    assert not minimise._peptide_bonded(light_chain, 10, 12)
+    # renumber residue 11 as if residues were missing in the deposited sequence
+    chain = copy.copy(light_chain)
+    chain.residues = dict(light_chain.residues)
+    chain.residues[15] = chain.residues.pop(11)
+    assert minimise._peptide_bonded(chain, 10, 15)
 
 
 def test_run(cfg, manifest):

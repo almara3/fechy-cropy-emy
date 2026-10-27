@@ -42,6 +42,7 @@ import multiprocessing
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import gemmi
@@ -55,6 +56,7 @@ from fechy_cropy_emy.cropping import Crop
 from fechy_cropy_emy.fetch import cif_path
 from fechy_cropy_emy.manifest import DONE, FAILED, Manifest
 from fechy_cropy_emy.structure import (
+    COVALENT_CUTOFF,
     CRYSTALLIZATION_AIDS,
     STANDARD_RESIDUES,
     PolymerChain,
@@ -73,8 +75,8 @@ PHOSPHATE_ATOMS = {"P", "OP1", "OP2", "OP3"}
 # atoms of an unknown residue (UNK) that are minimised, as ALA
 UNK_ATOMS = {"N", "CA", "C", "O", "OXT", "CB"}
 # ions with Amber14 parameters (amber14/tip3p.xml)
-ION_TEMPLATES = {"BA", "BR", "CA", "CD", "CL", "CO", "CU", "FE", "HG", "IOD", "K", "LI", "MG",
-                 "MN", "NA", "NI", "SR", "ZN"}  # fmt: skip
+ION_TEMPLATES = {"BA", "BR", "CA", "CD", "CL", "CO", "CU", "FE", "FE2", "HG", "IOD", "K", "LI",
+                 "MG", "MN", "NA", "NI", "SR", "ZN"}  # fmt: skip
 # van der Waals radii (Angstrom) for the clash count
 CLASH_RADII = {"C": 1.7, "N": 1.55, "O": 1.52, "S": 1.8, "SE": 1.9, "P": 1.8}
 # overlap (Angstrom) beyond which two heavy atoms clash (MolProbity uses 0.4)
@@ -275,6 +277,21 @@ class _Region:
     links: list[tuple]  # covalently linked (frozen key, partner key) pairs
 
 
+def _peptide_bonded(chain: PolymerChain, a: int, b: int) -> bool:
+    """Whether resolved residue `a` is bonded to `b` across unresolved residues.
+
+    Some models join the ends of a gap in the deposited sequence by a peptide
+    bond; caps for both ends would sit on the atoms of the other end.
+    """
+    c, n = _xyz(chain.residues[a], "C"), _xyz(chain.residues[b], "N")
+    return (
+        chain.is_protein
+        and c is not None
+        and n is not None
+        and float(np.linalg.norm(c - n)) < COVALENT_CUTOFF
+    )
+
+
 def _region(
     st: gemmi.Structure, crop: Crop, method: str, max_filled_gap: int = 30
 ) -> tuple[_Region, dict]:
@@ -326,7 +343,7 @@ def _region(
             if name not in STANDARD_RESIDUES:
                 frozen[(auth, p)] = (name, chain.residues[p])  # modified residue
                 continue
-            if runs and p == runs[-1][-1] + 1:
+            if runs and (p == runs[-1][-1] + 1 or _peptide_bonded(chain, runs[-1][-1], p)):
                 runs[-1].append(p)
             else:
                 runs.append([p])
@@ -441,7 +458,18 @@ def _frozen_molecule(name: str, residue: gemmi.Residue, ccd_dir: Path, cfg: Mini
     rdmol, heavy_names = rdkit_molecule(Component(path), residue)
     mol = Molecule.from_rdkit(rdmol, allow_undefined_stereo=True, hydrogens_are_explicit=True)
     mol.assign_partial_charges(cfg.charge_model, toolkit_registry=NAGLToolkitWrapper())
+    # fail here, not in createSystem, if the force field lacks terms (e.g. CO in CMO)
+    _openff_forcefield(cfg.small_molecule_forcefield).create_interchange(
+        mol.to_topology(), charge_from_molecules=[mol]
+    )
     return mol, heavy_names
+
+
+@lru_cache
+def _openff_forcefield(name: str):
+    from openff.toolkit import ForceField
+
+    return ForceField(name if name.endswith(".offxml") else f"{name}.offxml")
 
 
 def _gb_parameters(element: str, bonded_to: set[str]) -> tuple[float, float]:
@@ -477,6 +505,7 @@ def minimise_entry(
     molecules = []
     unit_atoms: dict = {}  # frozen key -> list of (atom index, heavy atom name or None)
     steric: dict = {}
+    ions: dict[int, str] = {}  # atom index -> ion template (e.g. FE and FE2 both match Fe)
     result = MinimiseResult(0, 0, 0.0, 0.0, 0.0, 0.0)
     for key, (name, residue) in region.frozen.items():
         label = f"{name} {':'.join(str(k) for k in key[1:] if k is not None)}"
@@ -489,6 +518,7 @@ def minimise_entry(
             pos = heavy[0].pos
             modeller.add(top, [mm.Vec3(pos.x, pos.y, pos.z) * u.angstrom])
             unit_atoms[key] = [(start, heavy[0].name)]
+            ions[start] = name
             result.frozen_parametrised.append(label)
             continue
         try:
@@ -513,8 +543,12 @@ def minimise_entry(
         )
         forcefield.registerTemplateGenerator(generator.generator)
     cutoff = cfg.nonbonded_cutoff / 10.0 * u.nanometer
+    topology_atoms = list(modeller.topology.atoms())
     system = forcefield.createSystem(
-        modeller.topology, nonbondedMethod=app.CutoffNonPeriodic, nonbondedCutoff=cutoff
+        modeller.topology,
+        nonbondedMethod=app.CutoffNonPeriodic,
+        nonbondedCutoff=cutoff,
+        residueTemplates={topology_atoms[i].residue: name for i, name in ions.items()},
     )
     nonbonded = next(f for f in system.getForces() if isinstance(f, mm.NonbondedForce))
     positions = [p.value_in_unit(u.nanometer) for p in modeller.positions]
