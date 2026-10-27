@@ -96,6 +96,34 @@ def test_caps_around_a_frozen_residue_do_not_coincide(cfg):
     assert np.linalg.norm(nme["CH3"] - ace["CH3"]) == pytest.approx(minimise.CAP_NUDGE)
 
 
+def test_minimise_unknown_residue(cfg, tmp_path):
+    entry, path, result = _crop(cfg, "1vfb")
+    st = read_structure(path)
+    segment = result.chains[0]
+    p = (segment.segments[0][0] + segment.segments[0][1]) // 2
+    polymer = st[0][segment.auth_chain].get_polymer()
+    entity = st.get_entity_of(polymer)
+    sequence = list(entity.full_sequence)
+    sequence[p - 1] = "UNK"
+    entity.full_sequence = sequence
+    (unk,) = [r for r in polymer if r.label_seq == p]
+    unk.name = "UNK"
+    ca = unk.find_atom("CA", "*").pos
+    side_chain = {
+        a.name: a.pos for a in unk if a.name not in minimise.UNK_ATOMS and not a.is_hydrogen()
+    }
+    unk_path = tmp_path / "1vfb_unk.cif"
+    st.make_mmcif_document().write_file(str(unk_path))
+
+    st, res = minimise.minimise_entry(unk_path, result, entry.method, SMALL, CPU, CCD)
+    assert res.energy_final < res.energy_initial
+    (unk,) = [r for ch in st[0] if ch.name == segment.auth_chain for r in ch if r.label_seq == p]
+    assert unk.name == "UNK"
+    # the poly-Ala atoms are minimised, any further side-chain atoms keep their coordinates
+    assert unk.find_atom("CA", "*").pos.dist(ca) > 1e-6
+    assert all(unk.find_atom(n, "*").pos.dist(pos) < 1e-6 for n, pos in side_chain.items())
+
+
 def test_minimise_protein(cfg):
     entry, path, result = _crop(cfg, "1vfb")
     st, res = minimise.minimise_entry(path, result, entry.method, SMALL, CPU, CCD)

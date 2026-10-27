@@ -70,6 +70,8 @@ log = logging.getLogger(__name__)
 STAGE = "minimise"
 KCAL_A2_TO_KJ_NM2 = 418.4
 PHOSPHATE_ATOMS = {"P", "OP1", "OP2", "OP3"}
+# atoms of an unknown residue (UNK) that are minimised, as ALA
+UNK_ATOMS = {"N", "CA", "C", "O", "OXT", "CB"}
 # ions with Amber14 parameters (amber14/tip3p.xml)
 ION_TEMPLATES = {"BA", "BR", "CA", "CD", "CL", "CO", "CU", "FE", "HG", "IOD", "K", "LI", "MG",
                  "MN", "NA", "NI", "SR", "ZN"}  # fmt: skip
@@ -401,11 +403,17 @@ def _polymer_cif(region: _Region) -> tuple[str, dict[str, str]]:
         for k, p in enumerate(frag.positions):
             residue = frag.chain.residues[p]
             name = "MET" if residue.name == "MSE" else residue.name
+            if residue.name == "UNK":
+                # unknown residues are traced as poly-Ala (Gly without CB); other
+                # side-chain atoms keep their coordinates
+                name = "GLY" if residue.find_atom("CB", "*") is None else "ALA"
             atoms = []
             for atom in residue:
                 atom_name, element = atom.name, atom.element.name
                 if residue.name == "MSE" and atom_name == "SE":
                     atom_name, element = "SD", "S"
+                if residue.name == "UNK" and atom_name not in UNK_ATOMS:
+                    continue
                 if frag.chain.is_nucleic_acid and k == 0 and atom_name in PHOSPHATE_ATOMS:
                     continue
                 atoms.append((atom_name, element, (atom.pos.x, atom.pos.y, atom.pos.z)))
