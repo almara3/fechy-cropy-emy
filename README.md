@@ -14,8 +14,9 @@ pip install -e ".[openfold3-0.5]"     # only for the export target openfold3==0.
 
 Export targets are optional dependencies: install the extra of the target set
 in `export.target`. `openfold3-0.5` pins `openfold3==0.5.0` together with
-`biotite<2` (openfold3 0.5.0 does not pin biotite, but its mmCIF parser relies
-on biotite 1.x defaults).
+`biotite<1.8` (openfold3 0.5.0 does not pin biotite, but its mmCIF parser relies
+on biotite 1.x defaults, and from biotite 1.8 its inference and validation fail
+with `maximum supported dimension for an ndarray is currently 64`).
 
 ## Pipeline
 

@@ -10,7 +10,7 @@ about 8,500 entries.
 git clone <repo> fechy-cropy-emy && cd fechy-cropy-emy
 mamba env create -f environment.yml      # if mamba crashes: conda env create -f environment.yml
 mamba activate fce
-pip install -e ".[openfold3-0.5]"        # export target openfold3==0.5.0 (pins biotite<2)
+pip install -e ".[openfold3-0.5]"        # export target openfold3==0.5.0 (pins biotite<1.8)
 pytest                                   # ~5 min; the export tests run because openfold3 is installed
 ```
 
@@ -129,8 +129,18 @@ That is not built in yet.
 ## 4. Fine-tuning OpenFold3 0.5.0
 
 ```bash
+python -c "import biotite; print(biotite.__version__)"   # must be < 1.8, see below
 setup_openfold        # downloads the default parameters openbind-2025-06-30-174k (of3-ob-2025-06-30-174k.pt)
 ```
+
+**biotite 1.8 breaks OpenFold3 0.5.0:** from 1.8 `AtomArray` is a `Sequence`,
+and Lightning's transfer of the batch to the GPU rebuilds it element by element.
+Inference and validation then fail with `ValueError: maximum supported dimension
+for an ndarray is currently 64, found <number of atoms>`. The `openfold3-0.5`
+extra pins `biotite<1.8`; in an existing environment run
+`pip install "biotite>=1.6,<1.8"` and then `setup_openfold` again, because
+reinstalling biotite replaces the CCD file (`components.bcif`) that
+`setup_openfold` puts into the biotite package.
 
 Training config: [openfold3_finetune.example.yml](openfold3_finetune.example.yml).
 Fill in the paths, then:
