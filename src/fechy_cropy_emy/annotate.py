@@ -51,6 +51,7 @@ from fechy_cropy_emy.structure import (
     nonpolymer_asym_ids,
     polymer_chains,
     read_structure,
+    removed_polymer_chains,
 )
 
 log = logging.getLogger(__name__)
@@ -169,6 +170,14 @@ def _number_domain(
     return domain.start, domain.end, domain.cdr_ranges()
 
 
+def _removed_reason(chain_id: str, removed: dict[str, str]) -> str | None:
+    """Why OpenFold3's cleanup removes the chain (or the chain of a segment like H1)."""
+    for auth in (chain_id, chain_id[:-1] if chain_id[-1:].isdigit() else None):
+        if auth in removed:
+            return f"removed by openfold3 cleanup: {removed[auth]}"
+    return None
+
+
 def _antibody_chain(
     role: str,
     sabdab_chain: str,
@@ -176,6 +185,7 @@ def _antibody_chain(
     cdr_seqs: list[str],
     chains: dict[str, PolymerChain],
     numberer: Numberer | None,
+    removed: dict[str, str] | None = None,
 ) -> ChainAnnotation:
     chain = chains.get(sabdab_chain)
     segment = False
@@ -183,6 +193,9 @@ def _antibody_chain(
         chain = chains[sabdab_chain[:-1]]
         segment = True
     if chain is None:
+        reason = _removed_reason(sabdab_chain, removed or {})
+        if reason:
+            raise Rejected(f"{role} chain {sabdab_chain} {reason}")
         raise Rejected(f"{role} chain {sabdab_chain} not found")
 
     found = _locate_domain(chain.sequence, v_seq, cdr_seqs)
@@ -302,6 +315,7 @@ def annotate_instance(
     numberer: Numberer | None = None,
     ligands: dict[tuple, LigandResidue] | None = None,
     groups: list[LigandGroup] = (),
+    removed: dict[str, str] | None = None,
 ) -> tuple[list[ChainAnnotation], list[LigandAnnotation], dict[str, str], float]:
     """Annotated chains and ligand antigens, dropped antigens (with reason), copy score.
 
@@ -318,7 +332,7 @@ def annotate_instance(
         if sabdab_chain:
             cdr_seqs = [instance.cdrs.get(f"{prefix}{n}", "") for n in (1, 2, 3)]
             antibody.append(
-                _antibody_chain(role, sabdab_chain, v_seq, cdr_seqs, chains, numberer)
+                _antibody_chain(role, sabdab_chain, v_seq, cdr_seqs, chains, numberer, removed)
             )
     if not antibody:
         raise Rejected("no antibody chain")
@@ -334,7 +348,7 @@ def annotate_instance(
         chain = chains.get(chain_id)
         if chain is None:
             # SAbDab2 refers to ligands by ids that need not exist in the mmCIF
-            dropped[chain_id] = (
+            dropped[chain_id] = _removed_reason(chain_id, removed or {}) or (
                 "non-polymer" if chain_id in nonpolymers else "not found (non-protein ligand?)"
             )
             continue
@@ -418,6 +432,7 @@ def annotate_entry(
 ) -> Annotation:
     st = read_structure(path)
     chains = polymer_chains(st)
+    removed = removed_polymer_chains(st)
     nonpolymers = nonpolymer_asym_ids(st)
     # OpenFold3 removes crystallization aids from X-ray structures only
     ligands = ligand_residues(st, CRYSTALLIZATION_AIDS if entry.method == "XRAY" else frozenset())
@@ -428,7 +443,7 @@ def annotate_entry(
     for instance in entry.instances:
         try:
             annotated, ligand_antigens, dropped, score = annotate_instance(
-                instance, entry, chains, nonpolymers, cfg, numberer, ligands, groups
+                instance, entry, chains, nonpolymers, cfg, numberer, ligands, groups, removed
             )
         except Rejected as exc:
             rejected[instance.instance_id] = str(exc)

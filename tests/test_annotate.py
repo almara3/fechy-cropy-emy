@@ -1,6 +1,7 @@
 import copy
 import shutil
 
+import gemmi
 import pytest
 
 from conftest import FIXTURES
@@ -10,7 +11,7 @@ from fechy_cropy_emy.config import AnnotateConfig
 from fechy_cropy_emy.fetch import cif_path
 from fechy_cropy_emy.manifest import DONE, FAILED, SKIPPED
 from fechy_cropy_emy.numbering import Domain
-from fechy_cropy_emy.structure import PolymerChain
+from fechy_cropy_emy.structure import PolymerChain, read_structure
 
 VFB = FIXTURES / "1vfb_updated.cif.gz"
 CFG = AnnotateConfig(anarcii_fallback=False)
@@ -239,3 +240,16 @@ def test_ligands_need_a_ligand_type(cfg):
     entry.instances[0].antigen_types = ["PROTEIN"]
     with pytest.raises(Rejected, match="no usable antigen"):
         annotate.annotate_entry(entry, FIXTURES / "1flr_updated.cif.gz", CFG)
+
+
+def test_chains_removed_by_openfold3_are_reported(entry, tmp_path):
+    st = read_structure(VFB)
+    for residue in next(ch for ch in st[0] if ch.name == "C"):
+        if residue.label_seq is not None and residue.label_seq > 60:
+            for atom in residue:
+                atom.pos = gemmi.Position(atom.pos.x + 20, atom.pos.y, atom.pos.z)
+    path = tmp_path / "1vfb.cif"
+    st.make_mmcif_document().write_file(str(path))
+    with pytest.raises(Rejected) as exc:
+        annotate.annotate_entry(entry, path, CFG)
+    assert "C: removed by openfold3 cleanup: CA gap of 23 A after residue 60" in str(exc.value)

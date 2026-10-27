@@ -139,21 +139,24 @@ def read_structure(path: str | Path) -> gemmi.Structure:
     return st
 
 
-def removed_polymer_chains(st: gemmi.Structure) -> set[str]:
-    """Author ids of the polymer chains that OpenFold3's cleanup removes.
+def removed_polymer_chains(st: gemmi.Structure) -> dict[str, str]:
+    """Author ids of the polymer chains that OpenFold3's cleanup removes, with the reason.
 
     Chains with at most 3 resolved residues, chains of only UNK residues and protein
     chains with a CA gap (see ``CA_GAP_DISTANCE``) between residues that are
     consecutive in the deposited sequence.
     """
-    removed = set()
+    removed = {}
     for chain in st[0]:
         polymer = chain.get_polymer()
         if len(polymer) == 0:
             continue
         resolved = [r for r in polymer if r.label_seq is not None]
-        if len(resolved) <= MAX_SMALL_POLYMER or all(r.name == "UNK" for r in resolved):
-            removed.add(chain.name)
+        if len(resolved) <= MAX_SMALL_POLYMER:
+            removed[chain.name] = f"only {len(resolved)} resolved residues"
+            continue
+        if all(r.name == "UNK" for r in resolved):
+            removed[chain.name] = "only unknown (UNK) residues"
             continue
         if st.get_entity_of(polymer).polymer_type != gemmi.PolymerType.PeptideL:
             continue
@@ -166,7 +169,9 @@ def removed_polymer_chains(st: gemmi.Structure) -> set[str]:
                 and residue.label_seq == previous[0] + 1
                 and ca.pos.dist(previous[1]) > CA_GAP_DISTANCE
             ):
-                removed.add(chain.name)
+                removed[chain.name] = (
+                    f"CA gap of {ca.pos.dist(previous[1]):.0f} A after residue {previous[0]}"
+                )
                 break
             previous = (residue.label_seq, ca.pos) if ca is not None else None
     return removed

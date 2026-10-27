@@ -152,13 +152,13 @@ def test_chains_removed_by_openfold3_are_left_out():
     assert not removed_polymer_chains(st)
     # a deposited sequence without the disordered loop: consecutive CAs far apart
     _shift_after(next(ch for ch in st[0] if ch.name == "C"), 60)
-    assert removed_polymer_chains(st) == {"C"}
+    assert removed_polymer_chains(st) == {"C": "CA gap of 23 A after residue 60"}
     assert sorted(polymer_chains(st)) == ["A", "B"]
 
     st = read_structure(VFB)
     for residue in next(ch for ch in st[0] if ch.name == "C").get_polymer():
         residue.name = "UNK"
-    assert removed_polymer_chains(st) == {"C"}
+    assert removed_polymer_chains(st) == {"C": "only unknown (UNK) residues"}
 
     # ligands go together with their chain
     st = read_structure(FIXTURES / "2aep_updated.cif.gz")
