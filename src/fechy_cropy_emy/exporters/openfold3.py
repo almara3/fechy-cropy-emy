@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import re
 from collections import Counter
 from dataclasses import fields
@@ -46,6 +47,11 @@ from fechy_cropy_emy.export import ExportError
 
 REQUIRED = {"openfold3": "0.5.0"}
 INSTALL_HINT = "pip install -e .[openfold3-0.5]"
+
+
+def _no_bioassembly_warning(record: logging.LogRecord) -> bool:
+    """openfold3 always asks for the bioassembly, which export removes on purpose."""
+    return not record.getMessage().startswith("No bioassembly information found")
 
 
 def check_versions() -> None:
@@ -168,6 +174,10 @@ class OpenFold3Exporter:
             tokenize_atom_array,
         )
 
+        # idempotent; here rather than in __init__ so that it reaches worker processes
+        logging.getLogger("openfold3.core.data.io.structure.cif").addFilter(
+            _no_bioassembly_warning
+        )
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             mmcif = tmp / f"{pdb_id}.cif"

@@ -1,13 +1,17 @@
+import gemmi
+
 from conftest import FIXTURES
 from fechy_cropy_emy.structure import (
     CRYSTALLIZATION_AIDS,
     STANDARD_RESIDUES,
+    clashing_ligands,
     disulfide_bonds,
     ligand_groups,
     ligand_residues,
     nonpolymer_asym_ids,
     one_letter,
     polymer_chains,
+    removed_polymer_chains,
     read_structure,
 )
 
@@ -110,3 +114,56 @@ def test_ions_are_not_linked_geometrically():
     st.connections.clear()
     (nickel,) = ligand_groups(st, ligand_residues(st))
     assert not nickel.attached_to
+
+
+def test_ligands_removed_by_openfold3_are_left_out():
+    st = read_structure(FIXTURES / "2aep_updated.cif.gz")
+    # no clashes in a deposited structure, glycans bonded to asparagines included
+    assert not clashing_ligands(st, CRYSTALLIZATION_AIDS)
+
+    # a copy of an ion on top of the original: tie, the later one goes
+    chain, ion = next((ch, r) for ch in st[0] for r in ch if r.name == "CA")
+    original = ("ligand", ion.subchain, str(ion.seqid))
+    copy = ion.clone()
+    copy.subchain, copy.seqid = "ZZ", gemmi.SeqId(999, " ")
+    chain.add_residue(copy)
+    assert clashing_ligands(st, CRYSTALLIZATION_AIDS) == {"ZZ"}
+    keys = ligand_residues(st, CRYSTALLIZATION_AIDS)
+    assert original in keys and ("ligand", "ZZ", "999") not in keys
+
+    # the CCD defines no atoms for unknown ligands
+    st = read_structure(FIXTURES / "2aep_updated.cif.gz")
+    ion = next(r for ch in st[0] for r in ch if r.name == "CA")
+    key = ("ligand", ion.subchain, str(ion.seqid))
+    assert key in ligand_residues(st, CRYSTALLIZATION_AIDS)
+    ion.name = "UNX"
+    assert key not in ligand_residues(st, CRYSTALLIZATION_AIDS)
+
+
+def _shift_after(chain, label_seq):
+    for residue in chain:
+        if residue.label_seq is not None and residue.label_seq > label_seq:
+            for atom in residue:
+                atom.pos = gemmi.Position(atom.pos.x + 20, atom.pos.y, atom.pos.z)
+
+
+def test_chains_removed_by_openfold3_are_left_out():
+    st = read_structure(VFB)
+    assert not removed_polymer_chains(st)
+    # a deposited sequence without the disordered loop: consecutive CAs far apart
+    _shift_after(next(ch for ch in st[0] if ch.name == "C"), 60)
+    assert removed_polymer_chains(st) == {"C"}
+    assert sorted(polymer_chains(st)) == ["A", "B"]
+
+    st = read_structure(VFB)
+    for residue in next(ch for ch in st[0] if ch.name == "C").get_polymer():
+        residue.name = "UNK"
+    assert removed_polymer_chains(st) == {"C"}
+
+    # ligands go together with their chain
+    st = read_structure(FIXTURES / "2aep_updated.cif.gz")
+    assert ("ligand", "D", "1") in ligand_residues(st, CRYSTALLIZATION_AIDS)
+    _shift_after(next(ch for ch in st[0] if ch.name == "A"), 300)
+    assert "A" in removed_polymer_chains(st)
+    keys = ligand_residues(st, CRYSTALLIZATION_AIDS)
+    assert ("ligand", "D", "1") not in keys and ("ligand", "D", "2") not in keys  # Asn126 tree

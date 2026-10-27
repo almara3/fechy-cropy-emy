@@ -30,6 +30,17 @@ CRYSTALLIZATION_AIDS = frozenset(
      "MPD", "MES", "CD", "IOD"}
 )  # fmt: skip
 WATERS = frozenset({"HOH", "DOD", "WAT"})
+# unknown ligand / atom: their CCD entries define no atoms, so OpenFold3 removes them
+UNKNOWN_LIGANDS = frozenset({"UNL", "UNX"})
+# OpenFold3 removes the more clashing chain of a pair where either chain has more
+# than this fraction of its heavy atoms closer than this distance to the other
+CLASH_DISTANCE = 1.7
+CLASH_FRACTION = 0.3
+# OpenFold3 removes protein chains where consecutive residues have CAs further apart
+# (deposited sequences that leave out a disordered loop) and polymers with at most
+# this many resolved residues
+CA_GAP_DISTANCE = 10.0
+MAX_SMALL_POLYMER = 3
 # geometric bond detection where mmCIF connection records are missing (Angstrom)
 DISULFIDE_CUTOFF = 2.5
 COVALENT_CUTOFF = 2.0
@@ -128,13 +139,49 @@ def read_structure(path: str | Path) -> gemmi.Structure:
     return st
 
 
+def removed_polymer_chains(st: gemmi.Structure) -> set[str]:
+    """Author ids of the polymer chains that OpenFold3's cleanup removes.
+
+    Chains with at most 3 resolved residues, chains of only UNK residues and protein
+    chains with a CA gap (see ``CA_GAP_DISTANCE``) between residues that are
+    consecutive in the deposited sequence.
+    """
+    removed = set()
+    for chain in st[0]:
+        polymer = chain.get_polymer()
+        if len(polymer) == 0:
+            continue
+        resolved = [r for r in polymer if r.label_seq is not None]
+        if len(resolved) <= MAX_SMALL_POLYMER or all(r.name == "UNK" for r in resolved):
+            removed.add(chain.name)
+            continue
+        if st.get_entity_of(polymer).polymer_type != gemmi.PolymerType.PeptideL:
+            continue
+        previous = None
+        for residue in resolved:
+            ca = residue.find_atom("CA", "*")
+            if (
+                ca is not None
+                and previous is not None
+                and residue.label_seq == previous[0] + 1
+                and ca.pos.dist(previous[1]) > CA_GAP_DISTANCE
+            ):
+                removed.add(chain.name)
+                break
+            previous = (residue.label_seq, ca.pos) if ca is not None else None
+    return removed
+
+
 def polymer_chains(st: gemmi.Structure) -> dict[str, PolymerChain]:
-    """Polymer chains of the first model, keyed by author chain id."""
+    """Polymer chains of the first model that OpenFold3 keeps, keyed by author chain id."""
     chains: dict[str, PolymerChain] = {}
+    removed = removed_polymer_chains(st)
     for chain in st[0]:
         polymer = chain.get_polymer()
         if len(polymer) == 0:
             continue  # gemmi splits waters/ligands into separate chains of the same name
+        if chain.name in removed:
+            continue
         entity = st.get_entity_of(polymer)
         names = [name.split(",")[0] for name in entity.full_sequence]
         pc = PolymerChain(
@@ -164,19 +211,117 @@ def nonpolymer_asym_ids(st: gemmi.Structure) -> set[str]:
 def ligand_residues(
     st: gemmi.Structure, exclude: frozenset[str] = frozenset()
 ) -> dict[LigandKey, LigandResidue]:
-    """Non-polymer and branched (glycan) residues, without waters and `exclude` names."""
+    """Non-polymer and branched (glycan) residues that OpenFold3 keeps.
+
+    Without waters, `exclude` names, unknown ligands, ligands removed by
+    OpenFold3's clash filter (see :func:`clashing_ligands`) and ligands bonded to a
+    polymer chain that OpenFold3 removes (see :func:`removed_polymer_chains`).
+    """
+    clashing = clashing_ligands(st, exclude) | _attached_to_removed_chains(st)
     out = {}
     for chain in st[0]:
         for residue in chain:
             if residue.entity_type not in (gemmi.EntityType.NonPolymer, gemmi.EntityType.Branched):
                 continue
-            if residue.name in WATERS or residue.name in exclude:
+            if residue.name in WATERS or residue.name in exclude or residue.name in UNKNOWN_LIGANDS:
+                continue
+            if residue.subchain in clashing:
                 continue
             if not heavy_atom_coords(residue):
                 continue
             key = ("ligand", residue.subchain, str(residue.seqid))
             out.setdefault(key, LigandResidue(key, chain.name, residue.name, residue))
     return out
+
+
+def _attached_to_removed_chains(st: gemmi.Structure) -> set[str]:
+    """label_asym_ids of ligands bonded, directly or via other ligands, to a removed chain.
+
+    OpenFold3 removes a chain together with its covalently attached ligands.
+    """
+    removed = removed_polymer_chains(st)
+    if not removed:
+        return set()
+    edges: list[tuple] = []
+    for conn in st.connections:
+        if conn.type != gemmi.ConnectionType.Covale:
+            continue
+        cras = [st[0].find_cra(p) for p in (conn.partner1, conn.partner2)]
+        if any(c.residue is None for c in cras):
+            continue
+        edges.append(
+            tuple(
+                ("chain", c.chain.name) if c.residue.entity_type == gemmi.EntityType.Polymer
+                else ("ligand", c.residue.subchain)
+                for c in cras
+            )
+        )  # fmt: skip
+    reached = {("chain", name) for name in removed}
+    grown = True
+    while grown:
+        grown = False
+        for a, b in edges:
+            for x, y in ((a, b), (b, a)):
+                if x in reached and y[0] == "ligand" and y not in reached:
+                    reached.add(y)
+                    grown = True
+    return {asym for kind, asym in reached if kind == "ligand"}
+
+
+def clashing_ligands(st: gemmi.Structure, exclude: frozenset[str] = frozenset()) -> set[str]:
+    """label_asym_ids of the ligands that OpenFold3's ``remove_clashing_chains`` removes.
+
+    OpenFold3's chains are label_asym_ids. Its input is what export writes: heavy
+    atoms, the first conformation of every atom, no waters and no `exclude` names
+    (crystallization aids); covalently bonded pairs do not count as clashes. Ties
+    remove the chain that comes later in the file. Typical cases are an alternative
+    ligand modelled as its own residue (ADP on altloc B in the site of an ATP on
+    altloc A) and ions deposited on top of each other.
+    """
+    asyms, xyz, atom_ids = [], [], []
+    order: dict[str, int] = {}
+    ligands: set[str] = set()
+    for chain in st[0]:
+        for residue in chain:
+            if residue.name in WATERS or residue.name in exclude:
+                continue
+            if residue.entity_type in (gemmi.EntityType.NonPolymer, gemmi.EntityType.Branched):
+                ligands.add(residue.subchain)
+            seen = set()
+            for atom in residue:
+                if atom.is_hydrogen() or atom.name in seen:
+                    continue
+                seen.add(atom.name)
+                order.setdefault(residue.subchain, len(order))
+                asyms.append(residue.subchain)
+                xyz.append((atom.pos.x, atom.pos.y, atom.pos.z))
+                atom_ids.append((chain.name, str(residue.seqid), atom.name))
+    if not ligands or len(xyz) < 2:
+        return set()
+    bonded = {
+        frozenset(
+            (p.chain_name, str(p.res_id.seqid), p.atom_name) for p in (conn.partner1, conn.partner2)
+        )
+        for conn in st.connections
+    }
+    clashing: dict[tuple[str, str], tuple[set[int], set[int]]] = {}
+    for i, j in cKDTree(np.array(xyz)).query_pairs(CLASH_DISTANCE):
+        if asyms[i] == asyms[j] or frozenset((atom_ids[i], atom_ids[j])) in bonded:
+            continue
+        if order[asyms[i]] > order[asyms[j]]:
+            i, j = j, i
+        first, second = clashing.setdefault((asyms[i], asyms[j]), (set(), set()))
+        first.add(i)
+        second.add(j)
+    n_atoms: dict[str, int] = {}
+    for asym in asyms:
+        n_atoms[asym] = n_atoms.get(asym, 0) + 1
+    removed = set()
+    for (a, b), (atoms_a, atoms_b) in clashing.items():
+        fraction_a, fraction_b = len(atoms_a) / n_atoms[a], len(atoms_b) / n_atoms[b]
+        if max(fraction_a, fraction_b) > CLASH_FRACTION:
+            removed.add(a if fraction_a > fraction_b else b)  # ties: b comes later
+    return removed & ligands
 
 
 def _residue_key(cra: gemmi.CRA) -> ResidueKey | LigandKey | None:
