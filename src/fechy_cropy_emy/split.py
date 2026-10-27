@@ -19,8 +19,11 @@ Entries released after the cutoff are ``both_new``, ``new_antibody``,
 ``new_antigen`` or ``seen``. Everything released on or before the cutoff and
 the ``seen`` entries are training data; the others go to evaluation, split
 into validation and test along shared antibody/antigen clusters so the two
-sets never share a cluster. With fewer than ``min_eval_entries`` ``both_new``
-entries per set everything goes to test.
+sets never share a cluster. Groups of connected entries larger than
+``max_eval_group_fraction`` of the evaluation entries go to training instead:
+they share no cluster with the rest, and would otherwise fill validation with a
+few well-studied antigens. With fewer than ``min_eval_entries`` ``both_new``
+entries per set everything left goes to test.
 
 Every chain also gets a cluster id (antibody chains: their antibody cluster,
 antigen chains: their antigen cluster), which export targets use for
@@ -200,13 +203,24 @@ def _components(entries: list[SplitEntry]) -> list[list[SplitEntry]]:
 
 
 def assign_evaluation(entries: list[SplitEntry], cfg: SplitConfig) -> None:
-    """Validation/test for evaluation entries, never splitting a shared cluster."""
+    """Validation/test for evaluation entries, never splitting a shared cluster.
+
+    Oversized groups (see ``max_eval_group_fraction``) go to training.
+    """
+    groups = []
+    for group in _components(entries):
+        if len(group) > cfg.max_eval_group_fraction * len(entries):
+            log.info("%d connected evaluation entries go to training", len(group))
+            for entry in group:
+                entry.split = TRAIN
+        else:
+            groups.append(group)
+    entries = [e for group in groups for e in group]
     both_new = sum(e.category == BOTH_NEW for e in entries)
     if both_new < 2 * cfg.min_eval_entries:
         for entry in entries:
             entry.split = TEST
         return
-    groups = _components(entries)
     random.Random(cfg.seed).shuffle(groups)
     groups.sort(key=len, reverse=True)
     target = cfg.val_fraction * len(entries)

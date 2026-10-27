@@ -226,8 +226,11 @@ must not resemble the training entries.
 
 Entries released on or before the cutoff are training data. Evaluation entries
 are split into validation and test along shared antibody/antigen clusters, so
-the two never share a cluster; with fewer than `min_eval_entries` (50)
-`both_new` entries per set, everything goes to test. Evaluate each category
+the two never share a cluster. A group of evaluation entries connected by shared
+clusters that holds more than `max_eval_group_fraction` (10 %) of them goes to
+training instead: well-studied antigens chain hundreds of entries together, and
+such a group would make up most of validation. With fewer than
+`min_eval_entries` (50) `both_new` entries per set, everything left goes to test. Evaluate each category
 separately: `both_new` is the main number.
 
 Every chain gets a cluster id (antibody chains their antibody cluster, antigen

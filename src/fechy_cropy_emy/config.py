@@ -141,6 +141,10 @@ class SplitConfig:
     val_fraction: float = 0.5
     # validation and test each need this many "both new" entries, else test only
     min_eval_entries: int = 50
+    # groups of evaluation entries connected by shared clusters that are larger than
+    # this share of all evaluation entries go to training (1.0: keep them all); a few
+    # well-studied antigens otherwise chain hundreds of entries into one group
+    max_eval_group_fraction: float = 0.1
     seed: int = 0
     mmseqs: str = "mmseqs"
 

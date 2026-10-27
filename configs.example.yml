@@ -60,4 +60,5 @@ split:
   antigen_cluster_identity: 40
   val_fraction: 0.5
   min_eval_entries: 50
+  max_eval_group_fraction: 0.1   # larger connected groups go to training
   seed: 0

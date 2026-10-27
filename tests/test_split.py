@@ -62,7 +62,7 @@ def test_evaluation_never_splits_shared_clusters():
     entries = [
         _entry(f"e{i}", split.BOTH_NEW, f"ab:{i}", [f"pdbe:{i // 2}"]) for i in range(8)
     ] + [_entry("x", split.NEW_ANTIBODY, "ab:x", ["pdbe:0"])]  # shares an antigen with e0/e1
-    split.assign_evaluation(entries, SplitConfig(min_eval_entries=2))
+    split.assign_evaluation(entries, SplitConfig(min_eval_entries=2, max_eval_group_fraction=1.0))
     by_id = {e.pdb_id: e.split for e in entries}
     assert {by_id["e0"], by_id["e1"], by_id["x"]} in ({split.VALIDATION}, {split.TEST})
     assert {by_id[f"e{i}"] for i in range(8)} == {split.VALIDATION, split.TEST}
@@ -72,6 +72,16 @@ def test_too_few_entries_go_to_test_only():
     entries = [_entry(f"e{i}", split.BOTH_NEW, f"ab:{i}", [f"pdbe:{i}"]) for i in range(10)]
     split.assign_evaluation(entries, SplitConfig(min_eval_entries=50))
     assert {e.split for e in entries} == {split.TEST}
+
+
+def test_oversized_groups_go_to_training():
+    # one well-studied antigen connects 6 entries, 10 others are independent
+    entries = [_entry(f"big{i}", split.NEW_ANTIBODY, f"ab:b{i}", ["pdbe:hot"]) for i in range(6)]
+    entries += [_entry(f"e{i}", split.BOTH_NEW, f"ab:{i}", [f"pdbe:{i}"]) for i in range(10)]
+    split.assign_evaluation(entries, SplitConfig(min_eval_entries=2, max_eval_group_fraction=0.2))
+    by_id = {e.pdb_id: e.split for e in entries}
+    assert {by_id[f"big{i}"] for i in range(6)} == {split.TRAIN}
+    assert sum(by_id[f"e{i}"] == split.VALIDATION for i in range(10)) == 5
 
 
 def test_chain_clusters(cfg):
@@ -153,7 +163,7 @@ class FakePDBe:
 
 
 def test_run(cfg, manifest):
-    cfg.split = SplitConfig(min_eval_entries=1)
+    cfg.split = SplitConfig(min_eval_entries=1, max_eval_group_fraction=1.0)
     cfg.summary_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(FIXTURES / "sabdab2_summary_sample.csv", cfg.summary_path)
     rows = query.read_summary(cfg.summary_path)

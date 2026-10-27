@@ -103,7 +103,7 @@ What to look at:
 | crop | all done | — |
 | minimise | all done | messages with `steric only:` (ligands without OpenFF parameters); `clashes a -> b` with b > 0 |
 | export | all done | messages `(crop counted N)`: OpenFold3 sees a different token count than the crop. The fixtures all match, so any such entry is worth a look |
-| split | — | `fce split` prints counts per split/category. If validation is missing, there were fewer than 2 × 50 `both_new` entries; lower `split.min_eval_entries` or use test only |
+| split | — | `fce split` prints counts per split/category. If validation is missing, there were fewer than 2 × 50 `both_new` entries; lower `split.min_eval_entries` or use test only. Entries listed as `train/both_new`, `train/new_antibody` or `train/new_antigen` are oversized connected groups moved to training (`split.max_eval_group_fraction`) |
 
 ### Outputs
 
