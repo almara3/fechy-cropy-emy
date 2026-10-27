@@ -10,6 +10,17 @@ experiment_settings:
   # released weights as ~/.openfold3/of3-ob-2025-06-30-174k.pt
   restart_checkpoint_path: /home/<user>/.openfold3/of3-ob-2025-06-30-174k.pt
 
+# Without wandb_config OpenFold3 attaches no Lightning logger and all metrics
+# (losses, learning rate, validation) are discarded. Run with
+# WANDB_MODE=offline to keep everything under output_dir/wandb; the `offline`
+# field of wandb_config is not read by OpenFold3 0.5.0.
+logging_config:
+  log_level: info            # console_logs.log in the log directory
+  wandb_config:
+    project: fechy-cropy-emy
+    experiment_name: finetune-ob174k-run1
+    # id: finetune-ob174k-run1   # fixed id: a restarted run continues the same log
+
 data_module_args:
   batch_size: 1
   num_workers: 8

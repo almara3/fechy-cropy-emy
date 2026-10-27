@@ -136,8 +136,18 @@ Training config: [openfold3_finetune.example.yml](openfold3_finetune.example.yml
 Fill in the paths, then:
 
 ```bash
-run_openfold train --runner-yaml finetune.yml --seed 42
+mkdir -p /data/fce/openfold3_finetune
+WANDB_MODE=offline run_openfold train --runner-yaml finetune.yml --seed 42 \
+  2>&1 | tee /data/fce/openfold3_finetune/train.log
 ```
+
+**Metrics are only recorded through Weights & Biases.** OpenFold3 attaches no
+other Lightning logger, so without `logging_config.wandb_config` the losses,
+learning rate and validation metrics are discarded (only checkpoints and the
+progress bar remain). The example config enables W&B; `WANDB_MODE=offline`
+keeps everything local under `/data/fce/openfold3_finetune/wandb/` (the
+`offline` field of `wandb_config` is ignored by 0.5.0). Look at the run later
+with `wandb sync <run dir>` or read it with the `wandb` Python API.
 
 What the config does:
 
@@ -181,4 +191,6 @@ fce show-config -c workstation.yml > /data/fce/config.used.yml
 ```
 
 The SAbDab2 summary used is cached as `/data/fce/sabdab2_summary.csv`
-(SAbDab2 updates weekly); keep it too.
+(SAbDab2 updates weekly); keep it too. For the fine-tuning, keep
+`finetune.yml`, `openfold3_finetune/train.log` and `openfold3_finetune/wandb/`
+with the checkpoints.
