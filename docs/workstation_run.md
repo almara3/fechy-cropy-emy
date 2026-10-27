@@ -15,11 +15,31 @@ pytest                                   # ~5 min; the export tests run because 
 ```
 
 - **GPU for the minimisation (stage 5):** OpenMM picks the fastest platform. On
-  NVIDIA that is CUDA. On AMD it is HIP, which needs ROCm 6. Check with:
+  NVIDIA that is CUDA. On AMD it is HIP, which needs ROCm 6. A platform being
+  listed is not enough, so check that a context can actually be created on each:
   ```bash
-  python -c "import openmm as mm; print([mm.Platform.getPlatform(i).getName() for i in range(mm.Platform.getNumPlatforms())]); print(mm.Platform.getPluginLoadFailures())"
+  python - <<'EOF'
+  import openmm as mm
+  print(mm.version.version)
+  s = mm.System(); s.addParticle(1.0)
+  for i in range(mm.Platform.getNumPlatforms()):
+      name = mm.Platform.getPlatform(i).getName()
+      try:
+          c = mm.Context(s, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName(name))
+          p = c.getPlatform()
+          print(name, "OK", {k: p.getPropertyValue(c, k) for k in p.getPropertyNames()})
+      except Exception as e:
+          print(name, "FAIL:", e)
+  EOF
   ```
-  If CUDA/HIP is missing, stage 5 falls back to the CPU (~15 s per entry).
+  Expect `OK` for `HIP` (AMD) or `CUDA` (NVIDIA); `OpenCL` and `CPU` are fallbacks.
+  If the GPU platform fails, stage 5 falls back to the CPU (~15 s per entry), or
+  set `platform: OpenCL` in the config.
+
+  On AMD, `Error loading library ... libOpenMMCUDA.so: libcuda.so.1` messages from
+  `mm.Platform.getPluginLoadFailures()` are expected (the conda build ships CUDA
+  plugins that cannot load without an NVIDIA driver) and can be ignored. Likewise
+  on NVIDIA the HIP plugin errors are harmless.
 - **Chemical Component Dictionary** (stage 6, ~120 MB download, 520 MB unpacked):
   ```bash
   mkdir -p ~/data/ccd && cd ~/data/ccd

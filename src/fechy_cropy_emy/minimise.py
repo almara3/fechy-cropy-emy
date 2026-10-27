@@ -87,6 +87,8 @@ FALLBACK_LJ = {"C": (0.340, 0.36), "N": (0.325, 0.71), "O": (0.296, 0.88), "S": 
                "P": (0.374, 0.84), "F": (0.312, 0.26), "CL": (0.347, 1.10),
                "BR": (0.360, 1.32), "I": (0.384, 1.72)}  # fmt: skip
 DEFAULT_LJ = (0.330, 0.50)
+# shift (Angstrom) that separates the two caps copying the CA of one frozen residue
+CAP_NUDGE = 0.1
 
 
 @dataclass
@@ -342,6 +344,15 @@ def _region(
                     if (auth, last + 1) in frozen:
                         frag.nme_source = (auth, last + 1)
             fragments.append(frag)
+
+    # the NME and ACE on both sides of a single frozen residue (e.g. CIR, MLY) both
+    # copy its CA; PDBFixer adds hydrogens with a minimisation that has no exclusion
+    # for them, and coincident atoms make its energy NaN
+    nme_sources = {f.nme_source for f in fragments if f.nme_source is not None}
+    for frag in fragments:
+        if frag.ace_source in nme_sources and not frag.ace_ideal:
+            ch3, c = frag.ace["CH3"], frag.ace["C"]
+            frag.ace["CH3"] = ch3 + CAP_NUDGE * (c - ch3) / np.linalg.norm(c - ch3)
 
     links = []
     for group in ligand_groups(st, ligands):

@@ -78,6 +78,24 @@ def test_region_fills_small_gaps_so_caps_do_not_overlap(cfg):
         assert frag.positions == list(range(frag.positions[0], frag.positions[-1] + 1))
 
 
+def test_caps_around_a_frozen_residue_do_not_coincide(cfg):
+    entry, path, result = _crop(cfg, "1vfb")
+    st = read_structure(path)
+    st.remove_alternative_conformations()
+    segment = result.chains[0]
+    p = (segment.segments[0][0] + segment.segments[0][1]) // 2
+    # a modified residue in the middle of the crop splits it into two capped fragments
+    entity = st.get_entity_of(st[0][segment.auth_chain].get_polymer())
+    sequence = list(entity.full_sequence)
+    sequence[p - 1] = "CIR"
+    entity.full_sequence = sequence
+    region, _ = minimise._region(st, result, entry.method)
+    assert (segment.auth_chain, p) in region.frozen
+    (nme,) = [f.nme for f in region.fragments if f.nme_source == (segment.auth_chain, p)]
+    (ace,) = [f.ace for f in region.fragments if f.ace_source == (segment.auth_chain, p)]
+    assert np.linalg.norm(nme["CH3"] - ace["CH3"]) == pytest.approx(minimise.CAP_NUDGE)
+
+
 def test_minimise_protein(cfg):
     entry, path, result = _crop(cfg, "1vfb")
     st, res = minimise.minimise_entry(path, result, entry.method, SMALL, CPU, CCD)
