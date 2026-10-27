@@ -190,3 +190,17 @@ def test_run(cfg, manifest):
     # cached lookups are reused
     assert (cfg.split_dir / "release_dates.json").exists()
     assert (cfg.split_dir / "pdbe_entities_40.json").exists()
+
+
+def test_large_groups_are_spread_over_validation_and_test():
+    sizes = [6, 5, 4, 3, 2, 2, 1, 1, 1, 1]
+    entries = [
+        _entry(f"g{g}e{i}", split.BOTH_NEW, f"ab:{g}.{i}", [f"pdbe:{g}"])
+        for g, n in enumerate(sizes)
+        for i in range(n)
+    ]
+    split.assign_evaluation(entries, SplitConfig(min_eval_entries=2, max_eval_group_fraction=1.0))
+    group_split = {e.pdb_id.split("e")[0]: e.split for e in entries}
+    assert group_split["g0"] != group_split["g1"]  # the two largest groups
+    n_val = sum(e.split == split.VALIDATION for e in entries)
+    assert abs(n_val - len(entries) / 2) <= 1

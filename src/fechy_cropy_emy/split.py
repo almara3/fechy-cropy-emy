@@ -224,13 +224,16 @@ def assign_evaluation(entries: list[SplitEntry], cfg: SplitConfig) -> None:
     random.Random(cfg.seed).shuffle(groups)
     groups.sort(key=len, reverse=True)
     target = cfg.val_fraction * len(entries)
-    n_val = 0
+    n_val = n_test = 0
     for group in groups:
-        # largest groups first, each to the set that is further below its target
-        to_val = n_val / target < (len(entries) - n_val) / (len(entries) - target)
+        # largest groups first, each to the set that is filled less relative to its target
+        to_val = n_val / target <= n_test / (len(entries) - target)
         for entry in group:
             entry.split = VALIDATION if to_val else TEST
-        n_val += len(group) if to_val else 0
+        if to_val:
+            n_val += len(group)
+        else:
+            n_test += len(group)
 
 
 def classify(
