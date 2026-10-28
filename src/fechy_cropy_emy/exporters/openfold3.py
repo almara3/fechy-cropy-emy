@@ -211,6 +211,13 @@ class OpenFold3Exporter:
             tokenize_atom_array(cropped)
             cif_data = get_cif_block(CIFFile.read(mmcif))
             cropped_data = extract_chain_and_interface_metadata_of3(cropped, cif_data)
+            # the reference molecule of a ligand chain is added by openfold3 only to
+            # the metadata of the full structure; without it the dataset looks for an
+            # SDF per residue name (e.g. each sugar of a glycan) instead of the ligand's
+            for cid, chain in cropped_data["chains"].items():
+                ref_mol_id = full["chains"].get(cid, {}).get("reference_mol_id")
+                if ref_mol_id is not None:
+                    chain["reference_mol_id"] = ref_mol_id
             fasta = (tmp / "out" / f"{of3_id}.fasta").read_text()
             self._write_alignments(pdb_id, cropped, cropped_data["chains"], fasta)
 

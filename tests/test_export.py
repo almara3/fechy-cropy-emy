@@ -104,6 +104,10 @@ def test_openfold3_export_matches_crop(cfg, tmp_path, pdb_id):
     chains = out["structure_data"]["chains"]
     assert {c["label_asym_id"] for c in chains.values()} >= {c.label_asym for c in result.chains}
     assert out["structure_data"]["release_date"]
+    # a ligand chain names its reference molecule, whose SDF was written
+    for c in chains.values():
+        if c["molecule_type"] == "LIGAND":
+            assert (tmp_path / "out" / "reference_mols" / f"{c['reference_mol_id']}.sdf").exists()
 
 
 @needs_openfold3
