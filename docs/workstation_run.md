@@ -189,10 +189,11 @@ What the config does:
 **Check these in a smoke test first** (a few hundred steps). I could not test
 them without a GPU:
 
-1. **Starting from the released weights:** `restart_checkpoint_path` pointing
-   to `of3-ob-2025-06-30-174k.pt`. OpenFold3's docs show a `.ckpt` there. If
-   the `.pt` is rejected, check `docs/source/training.md` of OpenFold3 0.5.0
-   for loading weights only.
+1. **Starting from the released weights:** `restart_checkpoint_path` points
+   to `of3-ob-2025-06-30-174k.pt`, a bare state dict rather than a Lightning
+   checkpoint. It needs `ckpt_load_settings.manual_checkpoint_loading: true`;
+   without it Lightning fails with `KeyError: 'pytorch-lightning_version'`.
+   Check the log for "Restoring model and EMA weights from ...".
 2. **Memory on 16 GB:** the largest knob besides the token budget is the number
    of diffusion samples per example (`no_samples`; AlphaFold3 uses 48, the
    OpenFold3 fine-tuning example 32). Start low (e.g. 8) and raise it while it

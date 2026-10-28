@@ -6,9 +6,13 @@
 experiment_settings:
   mode: train
   output_dir: /data/fce/openfold3_finetune
-  # VERIFY: OpenFold3's docs show a .ckpt here; setup_openfold stores the
-  # released weights as ~/.openfold3/of3-ob-2025-06-30-174k.pt
+  # setup_openfold stores the released weights as a bare state dict
+  # (~/.openfold3/of3-ob-2025-06-30-174k.pt), not a Lightning checkpoint, so
+  # they must be loaded manually (see ckpt_load_settings); otherwise Lightning
+  # fails with KeyError: 'pytorch-lightning_version'.
   restart_checkpoint_path: /home/<user>/.openfold3/of3-ob-2025-06-30-174k.pt
+  ckpt_load_settings:
+    manual_checkpoint_loading: true
 
 # Without wandb_config OpenFold3 attaches no Lightning logger and all metrics
 # (losses, learning rate, validation) are discarded. Run with
