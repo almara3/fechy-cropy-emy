@@ -58,6 +58,11 @@ dataset_configs:
       dataset_class: WeightedPDBDataset
       weight: 1.0
       config:
+        msa:
+          # the exported alignments are dummy.a3m (query only); files whose
+          # name is not a key here are skipped
+          max_seq_counts:
+            dummy: 1
         template:
           n_templates: 0     # VERIFY: training without templates
         crop:
@@ -76,6 +81,8 @@ dataset_configs:
       config:
         msa:
           subsample_main: false
+          max_seq_counts:
+            dummy: 1
         template:
           n_templates: 0
         crop:
@@ -84,8 +91,8 @@ dataset_configs:
 
 dataset_paths:
   antibody-antigen:
-    # VERIFY: training without alignments (query sequence only)
-    alignments_directory: none
+    # query-only alignments written by fce export (one per protein/RNA entity)
+    alignments_directory: /data/fce/export/openfold3-0.5.0/alignments
     alignment_db_directory: none
     alignment_array_directory: none
     dataset_cache_file: /data/fce/export/openfold3-0.5.0/training_cache.json
@@ -99,7 +106,7 @@ dataset_paths:
     ccd_file: null
 
   antibody-antigen-val:
-    alignments_directory: none
+    alignments_directory: /data/fce/export/openfold3-0.5.0/alignments
     alignment_db_directory: none
     alignment_array_directory: none
     dataset_cache_file: /data/fce/export/openfold3-0.5.0/validation_cache.json

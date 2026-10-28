@@ -85,6 +85,14 @@ fce status   $C
 **Order:** `split` comes after `export`, because the caches only contain
 exported entries. If you export more entries later, rerun `split`.
 
+**Exports from before the query-only alignments** (no `alignments/` folder)
+must be redone, because the alignments come from OpenFold3's preprocessing:
+
+```bash
+sqlite3 /data/fce/manifest.sqlite "delete from stages where stage = 'export'"
+fce export $C && fce split $C
+```
+
 ### Checking a stage
 
 `fce status` shows counts per stage. To see the reasons for skipped/failed entries:
@@ -115,6 +123,7 @@ What to look at:
   export/openfold3-0.5.0/
     structure_files/<id>/<id>.npz              training structures
     reference_mols/                            ligand reference molecules
+    alignments/<id>_<entity>/dummy.a3m         query-only "MSA" per protein/RNA entity
     training_cache.json                        train set, cluster weights
     validation_cache.json, test_cache.json     evaluation sets (validation only if large enough)
 ```
@@ -163,8 +172,16 @@ What the config does:
 
 - trains only on our dataset (`WeightedPDBDataset`, weights from the cache) and
   validates on `validation_cache.json`;
-- **no MSAs and no templates**: alignment and template paths are `none`,
+- **no MSAs and no templates**: OpenFold3 0.5.0 refuses to train without an
+  alignment path, so `fce export` writes a query-only alignment per protein/RNA
+  entity (`alignments/<id>_<entity>/dummy.a3m`). It holds the full entity
+  sequence because OpenFold3 reads MSA column `res_id - 1` for each token, so
+  the model sees only the crop's residues. `msa.max_seq_counts: {dummy: 1}` is
+  needed, otherwise OpenFold3 skips the file. Template paths are `none`,
   `n_templates: 0`;
+- **crop fragments:** fragments of one chain stay one chain with their
+  deposited residue numbers, so the gaps between them are visible (same as
+  OpenFold3's own spatial crops of PDB entries);
 - **crop:** `token_budget: 256` (= our `crop.crop_size`). Our crops are at
   most 256 tokens, so OpenFold3's cropper keeps them whole;
 - 1 GPU, batch size 1, bf16, activation checkpointing (preset `train`).
@@ -176,10 +193,7 @@ them without a GPU:
    to `of3-ob-2025-06-30-174k.pt`. OpenFold3's docs show a `.ckpt` there. If
    the `.pt` is rejected, check `docs/source/training.md` of OpenFold3 0.5.0
    for loading weights only.
-2. **No MSAs/templates:** OpenFold3 should fall back to the query sequence and
-   no templates. If it insists on alignment files, the paths need dummy
-   directories or a different setting.
-3. **Memory on 16 GB:** the largest knob besides the token budget is the number
+2. **Memory on 16 GB:** the largest knob besides the token budget is the number
    of diffusion samples per example (`no_samples`; AlphaFold3 uses 48, the
    OpenFold3 fine-tuning example 32). Start low (e.g. 8) and raise it while it
    fits. If 256 tokens do not fit even then, rerun the pipeline from

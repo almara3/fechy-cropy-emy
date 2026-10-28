@@ -107,6 +107,62 @@ def test_openfold3_export_matches_crop(cfg, tmp_path, pdb_id):
 
 
 @needs_openfold3
+@pytest.mark.parametrize("pdb_id", ["1vfb", "1keg"])
+def test_openfold3_query_alignments(cfg, tmp_path, pdb_id):
+    """OpenFold3's MSA pipeline reads the query-only alignments of the crop."""
+    import biotite.structure as struc
+    from openfold3.core.config.msa_pipeline_configs import (
+        MsaChainDataTrain,
+        MsaSampleProcessorInputTrain,
+    )
+    from openfold3.core.data.io.structure.atom_array import read_atomarray_from_npz
+    from openfold3.core.data.pipelines.sample_processing.msa import MsaSampleProcessorTrain
+    from openfold3.core.data.primitives.featurization.msa import (
+        create_msa_feature_precursor_of3,
+    )
+    from openfold3.core.data.primitives.structure.tokenization import (
+        get_token_starts,
+        tokenize_atom_array,
+    )
+    from openfold3.core.data.resources.residues import MoleculeType
+    from openfold3.projects.of3_all_atom.config.dataset_config_components import MSASettings
+
+    from fechy_cropy_emy.exporters.openfold3 import OpenFold3Exporter
+
+    entry, path, result, minimised = _prepare(cfg, pdb_id, tmp_path)
+    exporter = OpenFold3Exporter(ExportConfig(ccd_path=str(CCD_FILE)), tmp_path / "out")
+    document = export.minimised_mmcif(path, minimised, "2001-01-01")
+    chains = exporter.export_entry(pdb_id, document, result)["structure_data"]["chains"]
+    for c in chains.values():
+        has_alignment = c.get("alignment_representative_id") is not None
+        assert has_alignment == (c["molecule_type"] in ("PROTEIN", "RNA"))
+
+    atoms = read_atomarray_from_npz(tmp_path / "out" / "structure_files" / pdb_id / f"{pdb_id}.npz")
+    tokenize_atom_array(atoms)
+    processor = MsaSampleProcessorTrain(
+        config=MSASettings(max_seq_counts={"dummy": 1}),
+        alignments_directory=tmp_path / "out" / "alignments",
+    )
+    msa_input = MsaSampleProcessorInputTrain(
+        msa_chain_data={
+            cid: MsaChainDataTrain(
+                molecule_type=c["molecule_type"],
+                alignment_representative_id=c.get("alignment_representative_id"),
+            )
+            for cid, c in chains.items()
+        }
+    )
+    starts = get_token_starts(atoms)
+    features = create_msa_feature_precursor_of3(atoms, processor(msa_input), len(starts))
+    # the query row of every protein token is its own residue, despite the crop gaps
+    protein = starts[atoms.molecule_type_id[starts] == MoleculeType.PROTEIN]
+    assert len(protein)
+    letters = features.msa[0, atoms.token_position[protein]]
+    expected = [struc.info.one_letter_code(name) for name in atoms.res_name[protein]]
+    assert letters.tolist() == expected
+
+
+@needs_openfold3
 def test_openfold3_minimised_coordinates_are_exported(cfg, tmp_path):
     from openfold3.core.data.io.structure.atom_array import read_atomarray_from_npz
 
@@ -205,7 +261,9 @@ def test_openfold3_dataset_caches(cfg, tmp_path):
     chains = train.structure_data["1vfb"].chains
     assert {c.cluster_id for c in chains.values()} == {"ab:1vfb:H", "ab:1vfb:L", "pdbe:1"}
     assert all(c.cluster_size == 1 for c in chains.values())
-    assert all(c.alignment_representative_id is None for c in chains.values())
+    assert {c.alignment_representative_id for c in chains.values()} == {
+        "1vfb_1", "1vfb_2", "1vfb_3"
+    }
 
     test = read_datacache(tmp_path / "out" / "test_cache.json")
     assert isinstance(test, ValidationDatasetCache) and set(test.structure_data) == {"1flr"}

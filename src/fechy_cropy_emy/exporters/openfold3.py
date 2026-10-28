@@ -12,7 +12,15 @@ Output, laid out like OpenFold3's ``preprocess_pdb_of3.py``::
 
     structure_files/<id>/<id>.npz   cropped structure
     reference_mols/<CCD>.sdf        reference molecules of all components
+    alignments/<id>_<entity>/dummy.a3m  query-only alignment per protein/RNA entity
     metadata.json                   structure_data + reference_molecule_data
+
+OpenFold3 0.5.0 cannot train without alignments, so every protein and RNA
+chain gets a single-sequence "MSA": OpenFold3's canonical sequence of the full
+entity (``dummy`` is its own name for a query-only alignment). The full
+sequence is needed because OpenFold3 picks MSA column ``res_id - 1`` for every
+token, so only the crop's residues are read from it. Train with
+``msa.max_seq_counts: {dummy: 1}``, otherwise the file is not read.
 
 Train with OpenFold3's token cropping disabled (``crop.token_crop.enabled:
 false``) or a token budget of at least the crop size, so the crops are used
@@ -21,8 +29,8 @@ as they are.
 After the split (stage 7) :meth:`OpenFold3Exporter.write_split` adds the
 dataset caches: ``training_cache.json`` (clustered dataset, sampled with
 weights 1 / cluster size) and ``validation_cache.json`` / ``test_cache.json``
-(validation format, metrics on the antibody-antigen interfaces). MSA and
-template fields stay empty (training without alignments).
+(validation format, metrics on the antibody-antigen interfaces). Template
+fields stay empty (training without templates).
 """
 
 from __future__ import annotations
@@ -47,6 +55,9 @@ from fechy_cropy_emy.export import ExportError
 
 REQUIRED = {"openfold3": "0.5.0"}
 INSTALL_HINT = "pip install -e .[openfold3-0.5]"
+# chains OpenFold3 reads alignments for (MSASettings.moltypes)
+MSA_MOLECULE_TYPES = ("PROTEIN", "RNA")
+ALIGNMENT_NAME = "dummy"
 
 
 def _no_bioassembly_warning(record: logging.LogRecord) -> bool:
@@ -143,6 +154,7 @@ class OpenFold3Exporter:
         self.out_dir = out_dir
         self.structure_dir = out_dir / "structure_files"
         self.reference_mol_dir = out_dir / "reference_mols"
+        self.alignment_dir = out_dir / "alignments"
         self._ccd = None
 
     @property
@@ -199,6 +211,8 @@ class OpenFold3Exporter:
             tokenize_atom_array(cropped)
             cif_data = get_cif_block(CIFFile.read(mmcif))
             cropped_data = extract_chain_and_interface_metadata_of3(cropped, cif_data)
+            fasta = (tmp / "out" / f"{of3_id}.fasta").read_text()
+            self._write_alignments(pdb_id, cropped, cropped_data["chains"], fasta)
 
             out = self.structure_dir / pdb_id / f"{pdb_id}.npz"
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -224,6 +238,31 @@ class OpenFold3Exporter:
             "structure_data": _jsonable(entry),
             "reference_molecule_data": _jsonable(reference_data),
         }
+
+    def _write_alignments(self, pdb_id: str, atom_array, chains: dict, fasta: str) -> None:
+        """Query-only alignment per protein/RNA entity; sets alignment_representative_id."""
+        from openfold3.core.data.io.sequence.fasta import parse_fasta
+
+        sequences, chain_ids = parse_fasta(fasta)
+        chain_to_seq = dict(zip(chain_ids, sequences, strict=True))
+        for cid, chain in chains.items():
+            if chain["molecule_type"] not in MSA_MOLECULE_TYPES:
+                continue
+            sequence = chain_to_seq.get(cid)
+            if not sequence:
+                raise ExportError(f"openfold3 wrote no sequence for chain {cid}")
+            # the MSA column of a token is res_id - 1
+            last = int(atom_array.res_id[atom_array.chain_id == cid].max())
+            if last > len(sequence):
+                raise ExportError(
+                    f"chain {chain['label_asym_id']}: residue {last} beyond its sequence "
+                    f"({len(sequence)} residues)"
+                )
+            rep_id = f"{pdb_id}_{chain['entity_id']}"
+            path = self.alignment_dir / rep_id / f"{ALIGNMENT_NAME}.a3m"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f">query\n{sequence}\n")
+            chain["alignment_representative_id"] = rep_id
 
     def finalize(self, results: dict[str, dict]) -> None:
         index = {"structure_data": {}, "reference_molecule_data": {}}
@@ -306,7 +345,7 @@ class OpenFold3Exporter:
                     entity_id=int(c["entity_id"]),
                     molecule_type=c["molecule_type"],
                     reference_mol_id=c.get("reference_mol_id"),
-                    alignment_representative_id=None,
+                    alignment_representative_id=c.get("alignment_representative_id"),
                     template_ids=None,
                     cluster_id=cluster,
                     cluster_size=chain_sizes[cluster],
