@@ -68,7 +68,8 @@ dataset_configs:
           max_seq_counts:
             dummy: 1
         template:
-          n_templates: 0     # VERIFY: training without templates
+          n_templates: 1     # 0 crashes the featurizer (empty array); with no template
+                             # directories the one template is fully masked
         crop:
           token_crop:
             enabled: true
@@ -88,7 +89,7 @@ dataset_configs:
           max_seq_counts:
             dummy: 1
         template:
-          n_templates: 0
+          n_templates: 1
         crop:
           token_crop:
             enabled: false

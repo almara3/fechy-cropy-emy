@@ -178,7 +178,8 @@ What the config does:
   sequence because OpenFold3 reads MSA column `res_id - 1` for each token, so
   the model sees only the crop's residues. `msa.max_seq_counts: {dummy: 1}` is
   needed, otherwise OpenFold3 skips the file. Template paths are `none`,
-  `n_templates: 0`;
+  `n_templates: 1` (0 crashes OpenFold3 0.5.0 with "cannot call `vectorize` on size 0
+  inputs"; with no template directories the single template is fully masked);
 - **crop fragments:** fragments of one chain stay one chain with their
   deposited residue numbers, so the gaps between them are visible (same as
   OpenFold3's own spatial crops of PDB entries);
