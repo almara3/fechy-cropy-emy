@@ -20,6 +20,7 @@ from __future__ import annotations
 import importlib
 import logging
 import multiprocessing
+import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Protocol
@@ -146,7 +147,10 @@ def _work(
     except ExportError as exc:
         return FAILED, str(exc)
     except Exception as exc:  # noqa: BLE001 - recorded per entry, the run continues
-        return FAILED, f"{type(exc).__name__}: {exc}"
+        # innermost frame, so that an unexpected error can be located without a rerun
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        where = f"{Path(frame.filename).name}:{frame.lineno} in {frame.name}"
+        return FAILED, f"{type(exc).__name__}: {exc} [{where}]"
 
 
 def run(
