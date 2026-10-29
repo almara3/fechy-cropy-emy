@@ -279,3 +279,17 @@ def test_openfold3_dataset_caches(cfg, tmp_path):
     metric_interfaces = [i for i in data.interfaces.values() if i.use_metrics]
     assert metric_interfaces and len(metric_interfaces) < len(data.interfaces)
     assert not (tmp_path / "out" / "validation_cache.json").exists()
+
+
+@needs_openfold3
+def test_link_type_falls_back_to_ccd(monkeypatch):
+    """Components missing from biotite's bundled CCD must not crash openfold3's bonding."""
+    from biotite.structure.io.pdbx import CIFFile
+    from openfold3.core.data.resources import patches
+
+    from fechy_cropy_emy.exporters.openfold3 import _patch_link_type
+
+    monkeypatch.setattr(patches, "link_type", lambda name: None)
+    _patch_link_type(CIFFile.read(CCD_FILE))
+    assert patches.link_type("ALA") == "L-PEPTIDE LINKING"
+    assert patches.link_type("NOT_A_CODE") == "NON-POLYMER"

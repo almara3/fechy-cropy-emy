@@ -65,6 +65,33 @@ def _no_bioassembly_warning(record: logging.LogRecord) -> bool:
     return not record.getMessage().startswith("No bioassembly information found")
 
 
+def _patch_link_type(ccd) -> None:
+    """Let openfold3's peptide/nucleotide linking know residues newer than biotite's CCD.
+
+    ``biotite.structure.info.link_type`` returns None for components its bundled CCD
+    lacks (recent ligands such as A1MF6) and openfold3 0.5.0 calls ``.upper()`` on the
+    result. Those components fall back to the type in ``export.ccd_path``, else to a
+    non-polymer. Idempotent.
+    """
+    from openfold3.core.data.resources import patches
+
+    if getattr(patches.link_type, "patched_with_ccd", False):
+        return
+    biotite_link_type = patches.link_type
+
+    def link_type(res_name: str) -> str:
+        found = biotite_link_type(res_name)
+        if found is None:
+            try:
+                found = ccd[res_name]["chem_comp"]["type"].as_item()
+            except KeyError:
+                found = None
+        return found or "NON-POLYMER"
+
+    link_type.patched_with_ccd = True
+    patches.link_type = link_type
+
+
 def check_versions() -> None:
     """Exact openfold3 version and biotite 1.x (0.5.0's parser relies on its defaults)."""
     try:
@@ -190,6 +217,7 @@ class OpenFold3Exporter:
         logging.getLogger("openfold3.core.data.io.structure.cif").addFilter(
             _no_bioassembly_warning
         )
+        _patch_link_type(self.ccd)
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             mmcif = tmp / f"{pdb_id}.cif"
